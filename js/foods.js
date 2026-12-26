@@ -9,21 +9,22 @@ export function loadFoods() {
   return loading;
 }
 
-const plain = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f®]/g, '').replace(/\./g, '').replace(/[^a-z0-9%]+/g, ' ').trim();
+const plain = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f®]/g, '').replace(/\./g, '').replace(/yogourt/g, 'yogurt').replace(/[^a-z0-9%]+/g, ' ').trim();
+const mainWords = (name) => plain(name.split(' (')[0]).split(' ').length; // how many words come before the brackets
 const tidy = (n) => Math.round(n * 10) / 10;
 // 0 = "1 slice", 1 = "125 ml mashed", 2 = plain "125 ml" or "75 g"
 const portionRank = (name) => (/^\d+ ?(g|ml)$/i.test(name) ? 2 : /^\d+ ?(g|ml)\b/i.test(name) ? 1 : 0);
 
 function unpack(data) {
   const { groups, measures, foods } = data.cnf;
-  const everyday = foods.map(([code, name, extra, group, calories, protein, carbs, fat, m]) => {
+  const everyday = foods.map(([code, name, extra, group, calories, protein, carbs, fat, m, official]) => {
     const portions = [];
     for (let i = 0; i < m.length; i += 2) portions.push([measures[m[i]], m[i + 1]]);
     return {
-      id: `c${code}`, from: 'everyday', name, group: groups[group],
+      id: `c${code}`, from: 'everyday', name, official, group: groups[group],
       source: `Canadian Nutrient File, Health Canada, 2026 (food ${code})`,
       calories, protein, carbs, fat, per: '100 g', portionList: portions,
-      find: plain(name).split(' '), extra: plain(extra).split(' '),
+      find: plain(name).split(' '), main: mainWords(name), extra: plain(`${official} ${extra}`).split(' '),
     };
   });
   const { month, sections, foods: subs } = data.subway;
@@ -34,7 +35,7 @@ function unpack(data) {
       key: `${group}|${name}`, recipe: recipe.map(([part, times]) => [`s${part}`, times]),
       source: `Subway Canada nutrition PDF, ${month}`,
       calories, protein, carbs, fat, per: ['serving', '6 inch', 'amount on a 6 inch'][kind],
-      find: plain(name).split(' '), extra: plain(`${group} subway ${kind === 1 ? '6 inch footlong foot long sub' : ''}`).split(' '),
+      find: plain(name).split(' '), main: mainWords(name), extra: plain(`${group} subway ${kind === 1 ? '6 inch footlong foot long sub' : ''}`).split(' '),
     };
   });
   const all = [...subway, ...everyday];
@@ -74,14 +75,23 @@ const forms = (word) => (word.length < 4 || !word.endsWith('s') ? [word]
 
 // Ready-to-eat foods are listed before powders and uncooked ones, unless those words were typed.
 const NOT_READY = new Set(['dried', 'dry', 'powder', 'powdered', 'dehydrated', 'uncooked', 'unprepared', 'undiluted', 'substitute', 'flour', 'infant', 'babyfood']);
+const PRODUCE = /^(Fruits|Vegetables)/;
 
 function score(food, tokens) {
-  let total = food.find.length * 0.4 + (food.find.some((w) => NOT_READY.has(w) && !tokens.some((t) => t.some((f) => w.startsWith(f)))) ? 4 : 0) + (food.kind === 2 ? 3 : 0);
+  const typed = (w) => tokens.some((t) => t.some((f) => w.startsWith(f)));
+  let total = food.find.length * 0.3 + (food.kind === 2 ? 3 : 0);
+  if ([...food.find, ...food.extra].some((w) => NOT_READY.has(w) && !typed(w))) total += 4;
+  // "apple" should find an apple before apple juice, and a raw one before a canned one; for meat, a cooked one first.
+  // The last word says what a food is: "2% milk" is milk, "milk crackers" are not.
+  const main = food.find.slice(0, food.main);
+  const last = main.findLastIndex ? main.findLastIndex(typed) : main.map(typed).lastIndexOf(true);
+  total += last < 0 ? 6 : (last + 1 - main.filter(typed).length) * 2 + (main.length - 1 - last) * 4;
+  if (food.official && food.find.includes('raw')) total += PRODUCE.test(food.group) ? -2 : 1;
   for (const token of tokens) {
     let best = Infinity;
     for (const form of token) {
       food.find.forEach((word, i) => {
-        if (word.startsWith(form)) best = Math.min(best, i + (word === form || token.includes(word) ? 0 : 3));
+        if (word.startsWith(form)) best = Math.min(best, (i < food.main ? 0 : 4 + i * 0.1) + (word === form || token.includes(word) ? 0 : 3));
       });
       if (best > 20 && food.extra.some((word) => word.startsWith(form))) best = Math.min(best, 20);
     }
@@ -91,11 +101,10 @@ function score(food, tokens) {
   return total;
 }
 
-export function searchFoods(all, text, from) {
+export function searchFoods(all, text) {
   const tokens = plain(text).split(' ').filter(Boolean).map(forms);
-  const list = from === 'all' ? all : all.filter((f) => f.from === from);
-  if (!tokens.length) return from === 'subway' ? list : [];
-  return list.map((f) => [score(f, tokens), f]).filter(([s]) => s !== null).sort((a, b) => a[0] - b[0]).map(([, f]) => f);
+  if (!tokens.length) return [];
+  return all.map((f) => [score(f, tokens), f]).filter(([s]) => s !== null).sort((a, b) => a[0] - b[0]).map(([, f]) => f);
 }
 
 /* ---------- Building a Subway order from its ingredients ---------- */

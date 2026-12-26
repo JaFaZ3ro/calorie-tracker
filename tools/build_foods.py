@@ -8,6 +8,9 @@ Needs pdftotext (poppler).
 """
 import csv, html, json, os, re, subprocess, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from food_names import friendly_names
+
 cnf_dir, pdf, out = sys.argv[1:4]
 fail = lambda msg: sys.exit('STOPPED: ' + msg)
 num = lambda s: int(float(s)) if float(s).is_integer() else float(s)
@@ -48,6 +51,12 @@ for f in rows('Food_Name.csv'):
     words = ' '.join(x.strip() for x in (f['Alternate_Description_EN'], f['Comment_EN']) if x.strip())
     cnf.append([int(f['Food_Code']), f['Food_Description_EN'].strip(), words, group_index[f['CNF_Food_Group_Code']],
                 a['208'], a['203'], a['205'], a['204'], portions.get(f['Food_Code'], [])])
+# Everyday names (see food_names.py). Health Canada's own name is kept last in each row, and shown in the app.
+names, same = friendly_names([(f[0], f[1], groups[f[3]]) for f in cnf])
+if same: fail(f'foods left with the same name: {[names[c] for c, *_ in same]}')
+for f in cnf:
+    if not names[f[0]]: fail(f'no name for food {f[0]}')
+    f.append(f[1]); f[1] = names[f[0]]
 
 # ---- Subway Canada: nutrition PDF ----
 text = subprocess.run(['pdftotext', '-layout', pdf, '-'], capture_output=True, text=True, check=True).stdout
