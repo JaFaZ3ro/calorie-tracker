@@ -19,13 +19,13 @@ const portionRank = (name) => (/^\d+ ?(g|ml)$/i.test(name) ? 2 : /^\d+ ?(g|ml)\b
 
 function unpack(data, menus) {
   const { groups, measures, foods } = data.cnf;
-  const everyday = foods.map(([code, name, extra, group, calories, protein, carbs, fat, m, official]) => {
+  const everyday = foods.map(([code, name, extra, group, calories, protein, carbs, fat, m, official, start]) => {
     const portions = [];
     for (let i = 0; i < m.length; i += 2) portions.push([measures[m[i]], m[i + 1]]);
     return {
       id: `c${code}`, from: 'everyday', name, official, group: groups[group],
       source: `Canadian Nutrient File, Health Canada, 2026 (food ${code})`,
-      calories, protein, carbs, fat, per: '100 g', portionList: portions,
+      calories, protein, carbs, fat, per: '100 g', portionList: portions, start,
       find: plain(name).split(' '), main: mainWords(name), extra: plain(`${official} ${extra}`).split(' '),
     };
   });
@@ -59,7 +59,7 @@ export function scannedFood(food) {
   };
 }
 
-// Portions to choose from. times = how many of the published amount it is.
+// Portions to choose from. times = how many of the published amount it is. first = how many of it a food opens on.
 export function portionsOf(food) {
   if (food.from === 'scanned') return scannedPortions(food);
   if (food.from === 'subway') {
@@ -69,13 +69,19 @@ export function portionsOf(food) {
     return [{ label: `1 serving (${g} g)`, times: 1 }];
   }
   if (food.from === 'menu') return food.portionList.map(([label, times]) => ({ label: `${label}${/\)$/.test(label) ? ',' : ''} ${/\)$/.test(label) ? '' : '('}${Math.round(food.grams * times)} g${/\)$/.test(label) ? '' : ')'}`, times }));
-  const everyday = food.portionList.map(([name, g]) => ({
+  // start is [measure], ['g', grams] or ['ml', ml, the measure that says what a millilitre weighs], from tools/food_portions.py.
+  const [kind, much, weighed] = food.start;
+  const everyday = food.portionList.map(([name, g], i) => ({
     label: name.replace(/\s/g, '').toLowerCase() === `${g}g` ? name : `${name} (${g < 1 ? g : tidy(g)} g)`,
-    times: g / 100, rank: portionRank(name),
+    times: g / 100, rank: portionRank(name), first: i === kind ? 1 : null,
   }));
   everyday.sort((a, b) => a.rank - b.rank);
   if (!food.portionList.some(([, g]) => g === 100)) everyday.push({ label: '100 g', times: 1 });
-  return [...everyday, { label: 'Grams (type the weight)', times: 0.01, grams: true }];
+  if (kind === 'ml') {
+    const [name, g] = food.portionList[weighed];
+    everyday.push({ label: 'Millilitres (type the amount)', times: g / Number(name.match(/(\d+) ?ml\b/i)[1]) / 100, grams: true, unit: 'ml', first: much });
+  }
+  return [...everyday, { label: 'Grams (type the weight)', times: 0.01, grams: true, first: kind === 'g' ? much : null }];
 }
 
 export function amountOf(food, portion, count) {

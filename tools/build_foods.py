@@ -10,6 +10,7 @@ import csv, html, json, os, re, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from food_names import friendly_names
+from food_portions import start_for
 
 cnf_dir, pdf, out = sys.argv[1:4]
 fail = lambda msg: sys.exit('STOPPED: ' + msg)
@@ -57,6 +58,8 @@ if same: fail(f'foods left with the same name: {[names[c] for c, *_ in same]}')
 for f in cnf:
     if not names[f[0]]: fail(f'no name for food {f[0]}')
     f.append(f[1]); f[1] = names[f[0]]
+    # The amount the food opens on (see food_portions.py), kept last in each row.
+    f.append(start_for(f[1], groups[f[3]], [(measures[f[8][i]], f[8][i + 1]) for i in range(0, len(f[8]), 2)]))
 
 # ---- Subway Canada: nutrition PDF ----
 text = subprocess.run(['pdftotext', '-layout', pdf, '-'], capture_output=True, text=True, check=True).stdout

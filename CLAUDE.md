@@ -8,7 +8,7 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - Foods can be added, edited and deleted. Export Backup and Import Backup are in Settings.
 - Saved Meals hold a regular order and log it in one tap. Their filter means all of: over 50 g carbs, over 30 g protein, under 20 g fat. Exactly 50, 30 or 20 does not count, and a meal with a missing number is listed as "can't check", never guessed.
 - Add Food and Saved Meals have "Create a meal". In there: "Build from a restaurant" (`#restaurants`) or "Add a food", then add it to the day or save it for next time.
-- In Add Food, search comes first; the boxes for typing numbers are tucked behind "Enter the numbers yourself".
+- The search box has an X that empties it (and the numbers, if they came from a food eaten before). In Add Food, search comes first; the boxes for typing numbers are tucked behind "Enter the numbers yourself".
 - Settings has six colour choices, kept on the phone (setting `theme`), not in backups.
 - Every screen above the five main ones has a back arrow at the top left (`up` in `draw()`). It goes back at once and never asks, even with unsaved changes: the owner wants it that way.
 - Add Food and Add to Meal have "Scan a barcode" (`#scan`). A scanned food opens on the usual portion screen; if it isn't found or has gaps, the label screen (`#label`) says so and asks for the numbers.
@@ -45,6 +45,7 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
   - Open Food Facts must stay credited in Settings with a link and its licence. At most 15 lookups a minute; tests use saved answers in `tests/fixtures`, never the website.
   - Scanned foods are kept in the `scanned` store (id = barcode), so they work offline. The phone is always asked first.
 - Everyday names: `tools/food_names.py` rewords Health Canada's names, never by hand in `foods.json`. One pattern for every food: what you would call it, then the details in brackets, with how it is cooked or stored first. `Banana, raw` is `Banana (raw)`; `Cheese, cheddar, reduced fat` is `Cheddar cheese (reduced fat)`. No two foods may share a name (the build stops). Never drop a word that changes which food it is. The official name stays in the data, on the food's screen and in the search.
+- Starting amounts: `tools/food_portions.py` picks what each everyday food opens on, kept last in its row in `foods.json`. Liquids open on millilitres (milk 250, oil 15), things eaten whole on one piece (1 banana, 1 slice of bread), everything else on grams (the serving Health Canada lists, else the weight of a usual spoon or cup). It only picks the amount: what a piece or a millilitre weighs always comes from Health Canada's measures, and a liquid with no published ml weight stays in grams. The owner asked for this; change the rules there, never in `foods.json`.
 - After rebuilding the list, show the owner 10 random foods beside the original numbers. Update the source names in `js/foods.js` and Settings.
 - A logged or saved Subway order keeps its choices in `build` (`{ size, menu, parts }`, using ingredient names as keys; the other restaurants use `{ shop, size, parts }`) so it can be changed later. Backups must carry it.
 - Logged food and saved meals keep their own copy of the numbers, so a new list never changes the past.
@@ -65,4 +66,4 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - It uses Chromium only. iPhone behaviour (share sheet for export, Home Screen install, the camera) has to be checked on a real phone.
 
 ## Files
-- `index.html` page frame and tabs; `js/app.js` screens; `js/foods.js` food list search and portions; `tools/` makes the food list and its names; `js/barcode.js` camera and Open Food Facts; `lib/zxing` barcode reader; `js/db.js` saved data; `data/foods.json` the food list; `data/restaurants.json` the other restaurants; `data/menus.json` finished menu items; `sw.js` offline and updates; `manifest.webmanifest` and `icons/` install details.
+- `index.html` page frame and tabs; `js/app.js` screens; `js/foods.js` food list search and portions; `tools/` makes the food list, its names and starting amounts; `js/barcode.js` camera and Open Food Facts; `lib/zxing` barcode reader; `js/db.js` saved data; `data/foods.json` the food list; `data/restaurants.json` the other restaurants; `data/menus.json` finished menu items; `sw.js` offline and updates; `manifest.webmanifest` and `icons/` install details.
