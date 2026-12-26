@@ -34,6 +34,7 @@
   --tint: color-mix(in srgb, var(--top) 8%, #ffffff);
   --edge: color-mix(in srgb, var(--top) 30%, #8c8c8c);       /* box borders: at least 3:1 on the page */
   --link: var(--top);
+  --over: color-mix(in srgb, var(--pop) 65%, var(--top)); /* the part of a day past the target; must differ from --link */
   --bad: #b3131f;
   --tabs: 3.75rem;
   --side: 1.25rem;
@@ -47,6 +48,7 @@
     --tint: color-mix(in srgb, var(--top) 24%, #1e1e1e);
     --edge: color-mix(in srgb, var(--top) 14%, #8a8a8a);
     --link: var(--pop);
+    --over: var(--ink);
     --bad: #ff9c9c;
   }
 }
@@ -101,7 +103,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round
 .bar i { display: block; height: 100%; background: var(--link); border-radius: inherit; }
 /* The day's calories: thicker than the three meters */
 .daybar { display: flex; gap: 3px; height: .5rem; border-radius: .25rem; }
-.daybar .over { background: color-mix(in srgb, var(--pop) 65%, var(--link)); }
+.daybar .over { background: var(--over); }
 .head .daybar { height: .75rem; border-radius: .375rem; margin-top: .625rem; }
 .head .bar { background: rgb(255 255 255 / .24); }
 .head .bar i { background: var(--pop); }
@@ -241,11 +243,11 @@ section a { color: var(--link); font-weight: 600; }
 /* Build an order */
 .pick { display: flex; flex-wrap: wrap; gap: .5rem; }
 .picks { display: grid; gap: .75rem; }
-.eaten { display: flex; align-items: center; gap: .75rem; margin-top: 1rem; }
-.eaten > span { min-width: 0; }
-.eaten b, .eaten .detail { display: block; }
-.eaten[hidden], .rough[hidden] { display: none; }
-.eaten .stepper { gap: .5rem; }
+.slices { display: flex; align-items: center; gap: .75rem; margin-top: 1rem; }
+.slices > span { min-width: 0; }
+.slices b, .slices .detail { display: block; }
+.slices[hidden], .rough[hidden] { display: none; }
+.slices .stepper { gap: .5rem; }
 .rough p + p { margin-top: .5rem; }
 .menu, .plainweight + .days { margin-top: .75rem; }
 .menu li a { flex: 1; display: flex; align-items: center; gap: .75rem; min-height: 3rem; padding: .5rem 0; color: var(--ink); text-decoration: none; }

@@ -50,7 +50,7 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - Everyday names: `tools/food_names.py` rewords Health Canada's names, never by hand in `foods.json`. One pattern for every food: what you would call it, then the details in brackets, with how it is cooked or stored first. `Banana, raw` is `Banana (raw)`; `Cheese, cheddar, reduced fat` is `Cheddar cheese (reduced fat)`. No two foods may share a name (the build stops). Never drop a word that changes which food it is. The official name stays in the data, on the food's screen and in the search.
 - Starting amounts: `tools/food_portions.py` picks what each everyday food opens on, kept last in its row in `foods.json`. Liquids open on millilitres (milk 250, oil 15), things eaten whole on one piece (1 banana, 1 slice of bread), everything else on grams (the serving Health Canada lists, else the weight of a usual spoon or cup). It only picks the amount: what a piece or a millilitre weighs always comes from Health Canada's measures, and a liquid with no published ml weight stays in grams. The owner asked for this; change the rules there, never in `foods.json`.
 - After rebuilding the list, show the owner 10 random foods beside the original numbers. Update the source names in `js/foods.js` and Settings.
-- A logged or saved Subway order keeps its choices in `build` (`{ size, menu, parts }`, using ingredient names as keys; the other restaurants use `{ shop, size, parts }`, plus `menu` if it started from a menu item, plus `eaten` for pizza slices) so it can be changed later. Backups must carry it.
+- A logged or saved Subway order keeps its choices in `build` (`{ size, menu, parts }`, using ingredient names as keys; the other restaurants use `{ shop, size, parts }`, plus `menu` if it started from a menu item, with `aside` for its ingredients the chosen size has no number for, plus `eaten` for pizza slices) so it can be changed later. Backups must carry it.
 - Logged food and saved meals keep their own copy of the numbers, so a new list never changes the past.
 
 ## Look and feel
@@ -58,6 +58,8 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - **Never cut words off.** Long names wrap; no `text-overflow`. The tests look for this on a small phone.
 - The signature is the coloured top (`.head`) on every screen: on Today it holds what is left, a bar for the day's calories and three thinner meters, on Add Food the search box. Everything under it stays plain: thin lines, no cards.
 - Each colour choice is two colours at the top of `css/styles.css` (`-top` for the top, `-pop` for main buttons and meters); the rest is mixed from them, for light and dark. Names are in `THEMES` in `js/app.js`. The tests check that text is readable in all of them. Not blue with yellow: the owner said it looks like IKEA.
+- If grams are saved without a calorie target there is no bar, so Today says why and points to Settings. Never leave it out silently.
+- `.eaten` and `.over` belong to the calorie bar only. The Domino's slice counter once used `.eaten` too and hid the bar for two versions, so look at a picture of Today after any change to the styles.
 - The same calorie bar (`dayBar`) is on every day in History. It fills at the target; anything over is split off in another colour.
 - In the order builders only one section is open at a time; opening one closes the others, and its heading stays where it was tapped.
 - The total and the main button of an order stay at the bottom of the screen (`.dock`).
