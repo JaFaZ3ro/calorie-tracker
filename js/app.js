@@ -1,12 +1,15 @@
 import * as db from './db.js';
 import {
   loadFoods, searchFoods, portionsOf, amountOf, portionText,
-  SIZES, PART_GROUPS, LEVELS, SALAD_BASE, WRAP_BREAD, ITALIAN, sizeOfMenu, partsIn, recipeParts, totalOfBuild, howMuch, describeBuild,
+  SIZES, PART_GROUPS, LEVELS, SALAD_BASE, WRAP_BREAD, ITALIAN, RESTAURANTS, sizeOfMenu, partsIn, recipeParts, totalOfBuild, howMuch, describeBuild,
 } from './foods.js';
 
 const APP = 'calorie-tracker';
 const MACROS = [['protein', 'Protein'], ['carbs', 'Carbs'], ['fat', 'Fat']];
 const NUMBERS = ['calories', 'protein', 'carbs', 'fat', 'price'];
+const GRAMS = MACROS.map(([k]) => k);
+// Calories from grams: 4 for protein, 4 for carbs, 9 for fat. Null unless all three are known.
+const caloriesFrom = ({ protein, carbs, fat }) => ([protein, carbs, fat].every(Number.isFinite) ? Math.round(protein * 4 + carbs * 4 + fat * 9) : null);
 const MAX = 100000;
 const $screen = document.getElementById('screen');
 const $toast = document.getElementById('toast');
@@ -225,7 +228,7 @@ async function foodScreen(entry, where) {
     });
   }, 'Not deleted. Try again.');
 
-  // Everything under the Food box: foods eaten before, matches from the food list, and the Subway builder.
+  // Everything under the Food box: foods eaten before, matches from the food list, and Create a meal.
   const results = h('div', { class: 'results' });
   let foods = null; // the built-in list, once loaded
   let failed = false;
@@ -255,7 +258,7 @@ async function foodScreen(entry, where) {
       left > 0 && h('button', { class: 'btn', type: 'button', onclick: () => { look.shown += PAGE * 4; showResults(); } }, `Show more (${whole(left)} left)`),
       foods && typed.length > 1 && !found.length && h('p', { class: 'soft plainweight' }, 'No match in the food list. Try fewer or simpler words, or enter the numbers below.'),
       failed && h('p', { class: 'soft plainweight' }, 'The food list couldn’t be opened. Go online and reopen the app to search it. You can still enter the numbers below.'),
-      (typed.length < 2 || found.slice(0, look.shown).some((f) => f.from === 'subway')) && h('a', { class: 'btn', href: `#build/new/${where}` }, 'Build your own Subway'),
+      typed.length < 2 && !forMeal && mealButton(where),
     ].filter(Boolean));
   }
 
@@ -276,7 +279,7 @@ async function foodScreen(entry, where) {
     h('div', { class: 'btns', style: 'margin-top:.5rem' },
       h('button', { class: 'btn main', type: 'submit' }, entry ? 'Save changes' : forMeal ? 'Add to meal' : 'Add food'),
       entry?.build && h('a', { class: 'btn', href: `#build/edit/${entry.id}` }, 'Change ingredients'),
-      entry && h('button', { class: 'btn', type: 'button', onclick: () => startMeal({ name: entry.name, price: entry.price, items: entry.items ?? [mealItem(entry)] }) }, 'Save as a meal'),
+      entry && h('button', { class: 'btn', type: 'button', onclick: () => startMeal({ back: `#edit/${entry.id}`, name: entry.name, price: entry.price, items: entry.items ?? [mealItem(entry)] }) }, 'Save as a meal'),
       entry && h('button', { class: 'btn', type: 'button', onclick: remove }, 'Delete food')));
 
   if (!entry) {
@@ -545,13 +548,46 @@ async function buildScreen(start, target) {
 const FIT = 'Over 50 g carbs, over 30 g protein, under 20 g fat and under $15';
 let fitOnly = false;
 let draft = null; // the meal being made or changed, kept while foods are picked for it
-const newDraft = () => ({ id: null, name: '', price: '', items: [] });
+const newDraft = () => ({ id: null, name: '', price: '', items: [], day: null, back: '#meals', start: '' });
+const contents = (d) => JSON.stringify([d.name, String(d.price), d.items]);
+// The meal being made, unless nothing in it was changed. An untouched one is dropped, so it never nags or holds up an update.
+function unfinished() {
+  if (draft && !draft.id && !draft.name.trim() && !draft.items.length && !String(draft.price).trim()) draft = null;
+  if (draft && contents(draft) === draft.start) draft = null;
+  return draft;
+}
 const mealItem = ({ name, portion, source, build, calories, protein, carbs, fat }) =>
   ({ name, ...(portion && { portion }), ...(source && { source }), ...(build && { build }), calories, protein: protein ?? null, carbs: carbs ?? null, fat: fat ?? null });
 function startMeal(from) {
+  const old = unfinished();
   draft = { ...newDraft(), ...from, price: from.price ?? '', items: [...(from.items ?? [])] };
+  draft.start = from.id ? contents(draft) : ''; // a saved meal has nothing to save until something changes
   dirty = false;
   location.hash = '#meal';
+  if (old) toast('Your unfinished meal was replaced.', { label: 'Get it back', run: () => { draft = old; if (location.hash === '#meal') refresh(); else location.hash = '#meal'; } });
+}
+// "day" is the date to log the new meal on, when it is started from Add Food.
+const mealButton = (day, main) => h('button', { class: `btn${main ? ' main' : ''}`, type: 'button', onclick: () => {
+  if (unfinished()) { dirty = false; location.hash = '#meal'; } else startMeal(day ? { day, back: `#add/${day}` } : {});
+} }, unfinished() ? 'Finish your meal' : 'Create a meal');
+
+async function logMeal(meal, date) {
+  const { total } = mealTotals(meal.items);
+  const now = Date.now();
+  const [only] = meal.items;
+  const entry = { id: crypto.randomUUID(), date, price: meal.price, createdAt: now, updatedAt: now };
+  // One food and no name of its own: log it as that food, so its ingredients can still be changed later.
+  if (!meal.name && meal.items.length === 1) Object.assign(entry, only);
+  else Object.assign(entry, total, {
+    name: meal.name || `${only.name} + ${meal.items.length - 1} more`,
+    portion: meal.items.map((i) => (i.portion ? `${i.name}, ${i.portion}` : i.name)).join(' + '),
+    source: [...new Set(meal.items.map((i) => i.source ?? 'typed in by you'))].join('; '), items: meal.items,
+  });
+  await db.putEntry(entry);
+  navigator.storage?.persist?.().catch(() => {});
+  justAdded = entry.id;
+  location.hash = date === dayKey() ? '#today' : `#day/${date}`;
+  toast(`Added ${entry.name}`, { label: 'Undo', run: guard(async () => { await db.deleteEntry(entry.id); if (!dirty) refresh(); }, 'Could not undo. Delete it from that day.') });
 }
 
 // Adds up a meal. unknown lists the numbers that at least one food in it does not have.
@@ -575,27 +611,13 @@ function fits(meal) {
 
 async function mealsScreen() {
   const meals = await db.allMeals();
-  const log = (meal) => guard(async () => {
-    const { total } = mealTotals(meal.items);
-    const now = Date.now();
-    const sources = [...new Set(meal.items.map((i) => i.source ?? 'typed in by you'))];
-    const entry = {
-      id: crypto.randomUUID(), date: dayKey(), name: meal.name, ...total, price: meal.price,
-      portion: meal.items.map((i) => (i.portion ? `${i.name}, ${i.portion}` : i.name)).join(' + '),
-      source: sources.join('; '), items: meal.items, createdAt: now, updatedAt: now,
-    };
-    await db.putEntry(entry);
-    justAdded = entry.id;
-    location.hash = '#today';
-    toast(`Added ${meal.name}`, { label: 'Undo', run: guard(async () => { await db.deleteEntry(entry.id); if (!dirty) refresh(); }, 'Could not undo. Delete it from Today.') });
-  }, 'Not saved. Your phone may be out of storage. Free some space and try again.');
+  const log = (meal) => guard(() => logMeal(meal, dayKey()), 'Not saved. Your phone may be out of storage. Free some space and try again.');
 
   const shown = fitOnly ? meals.filter((m) => fits(m) === true) : meals;
   const unsure = fitOnly ? meals.filter((m) => fits(m) === null) : [];
   return [
     h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Saved Meals')),
     installNote(),
-    draft && h('p', { class: 'note' }, 'You have a meal you haven’t saved yet. ', h('a', { href: '#meal' }, 'Finish it')),
     meals.length > 0 && h('button', { class: 'filter', type: 'button', 'aria-pressed': String(fitOnly), onclick: () => { fitOnly = !fitOnly; refresh(); } },
       h('i', {}), h('span', {}, h('b', {}, 'Only meals that fit'), h('small', {}, FIT))),
     !meals.length && h('p', { class: 'empty soft' }, 'Save an order you have often, then log it here in one tap with its price.'),
@@ -611,7 +633,7 @@ async function mealsScreen() {
         h('button', { class: 'btn main', type: 'button', 'aria-label': `Log ${m.name} now`, onclick: log(m) }, 'Log'));
     })),
     unsure.length > 0 && h('p', { class: 'empty soft' }, `Can’t check ${unsure.map((m) => m.name).join(', ')}: a price or a number is missing.`),
-    h('div', { class: 'btns' }, h('button', { class: `btn${meals.length ? '' : ' main'}`, type: 'button', onclick: () => startMeal({}) }, 'Make a new meal')),
+    h('div', { class: 'btns' }, mealButton(null, !meals.length)),
     meals.length > 0 && h('p', { class: 'empty soft' }, 'Tap a meal’s name to change or delete it.'),
   ];
 }
@@ -624,7 +646,7 @@ async function mealScreen() {
     event.preventDefault();
     clearErrors(form);
     const name = draft.name.trim();
-    if (!name) return showError(form, 'name', 'Enter a name for this meal.');
+    if (!name) return showError(form, 'name', 'Enter a name to save this meal.');
     const numbers = readNumbers(form, ['price']);
     if (!numbers) return;
     if (!draft.items.length) return toast('Add at least one food to this meal first.');
@@ -634,13 +656,25 @@ async function mealScreen() {
     toast(`Saved ${name}`);
     done();
   }, 'Not saved. Your phone may be out of storage. Free some space and try again.');
+  const day = draft.day ?? dayKey();
+  const log = guard(async () => {
+    clearErrors(form);
+    const numbers = readNumbers(form, ['price']);
+    if (!numbers) return;
+    if (!draft.items.length) return toast('Add at least one food to this meal first.');
+    await logMeal({ name: draft.name.trim(), price: numbers.price, items: draft.items }, day);
+    draft = null;
+    dirty = false;
+  }, 'Not saved. Your phone may be out of storage. Free some space and try again.');
+  const saveButton = h('button', { class: `btn${draft.day ? '' : ' main'}`, type: 'submit' }, draft.day ? 'Save for next time' : 'Save meal');
+  const logButton = !draft.id && h('button', { class: `btn${draft.day ? ' main' : ''}`, type: 'button', onclick: log }, `Add to ${day === dayKey() ? 'today' : dayName(day)}`);
   const remove = guard(async () => {
     await db.deleteMeal(saved.id);
     done();
     toast(`Deleted ${saved.name}`, { label: 'Undo', run: guard(async () => { await db.putMeal(saved); if (!dirty) refresh(); }, 'Could not bring it back.') });
   }, 'Not deleted. Try again.');
   const form = h('form', { novalidate: true, onsubmit: save },
-    field('Meal name', 'name', draft.name, null, { maxlength: 120, autocapitalize: 'sentences', oninput: (e) => { draft.name = e.target.value; } }),
+    field('Meal name', 'name', draft.name, draft.day ? '(optional)' : null, { maxlength: 120, autocapitalize: 'sentences', oninput: (e) => { draft.name = e.target.value; } }),
     field('Price', 'price', draft.price, '(optional, for the whole meal)', { inputmode: 'decimal', oninput: (e) => { draft.price = e.target.value; } }),
     h('div', { class: 'field' }, h('span', {}, 'Foods in this meal'),
       draft.items.length ? h('ul', { class: 'list items' }, draft.items.map((item, i) => h('li', {},
@@ -648,13 +682,23 @@ async function mealScreen() {
         h('span', { class: 'cal num' }, whole(item.calories ?? 0)),
         h('div', { class: 'links' }, item.build && h('a', { class: 'x', href: `#build/item/${i}` }, 'Change ingredients'), h('button', { type: 'button', class: 'x', 'aria-label': `Remove ${item.name}`, onclick: () => { draft.items.splice(i, 1); refresh(); } }, 'Remove')))))
         : h('p', { class: 'soft plainweight' }, 'None yet.')),
+    h('div', { class: 'btns', style: 'margin-top:0' },
+      h('a', { class: 'btn', href: '#restaurants' }, 'Build from a restaurant'),
+      h('a', { class: 'btn', href: '#add/meal' }, 'Add a food')),
     draft.items.length > 0 && h('div', { class: 'note' }, h('b', { class: 'num' }, `Total: ${whole(total.calories ?? 0)} calories`), h('p', { class: 'num' }, macroLine(total)), unknown.length > 0 && h('p', {}, unknownText(unknown))),
     h('div', { class: 'btns', style: 'margin-top:0' },
-      h('a', { class: 'btn', href: '#add/meal' }, 'Add a food'),
-      h('button', { class: 'btn main', type: 'submit' }, 'Save meal'),
+      ...(draft.day ? [logButton, saveButton] : [saveButton, logButton]).filter(Boolean),
       saved && h('button', { class: 'btn', type: 'button', onclick: remove }, 'Delete meal'),
       h('button', { class: 'btn quiet', type: 'button', onclick: done }, draft.id ? 'Cancel changes' : 'Discard meal')));
-  return [h('div', { class: 'head' }, h('h1', { tabindex: -1 }, draft.id ? 'Change Meal' : 'New Meal')), form];
+  return [h('div', { class: 'head' }, h('h1', { tabindex: -1 }, draft.id ? 'Change Meal' : 'Create a Meal')), form];
+}
+
+function restaurantsScreen() {
+  return [
+    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Pick a Restaurant'), h('p', { class: 'soft' }, 'Then choose what goes in your order.')),
+    h('ul', { class: 'list days' }, RESTAURANTS.map((r) => h('li', {}, h('a', { href: `#build/${r.start}/meal` },
+      h('span', {}, h('span', { class: 'name' }, r.name), h('div', { class: 'detail' }, r.what)), h('span', { class: 'go', 'aria-hidden': 'true' }))))),
+  ];
 }
 
 /* ---------- History ---------- */
@@ -696,18 +740,31 @@ async function settingsScreen() {
   const saveTargets = guard(async (event) => {
     event.preventDefault();
     clearErrors(form);
-    const numbers = readNumbers(form, ['calories', 'protein', 'carbs', 'fat']);
+    const numbers = readNumbers(form, GRAMS);
     if (!numbers) return;
-    await db.putSetting('targets', { ...numbers, updatedAt: Date.now() });
+    const blank = GRAMS.filter((k) => numbers[k] == null);
+    if (blank.length && blank.length < 3) return showError(form, blank[0], `Enter ${blank[0]} too, so your calories can be worked out. Use 0 for none.`);
+    await db.putSetting('targets', { calories: caloriesFrom(numbers), ...numbers, updatedAt: Date.now() });
     dirty = false;
-    toast('Targets saved');
-    applyUpdate();
+    toast(blank.length ? 'Targets cleared' : 'Targets saved');
+    if (!applyUpdate()) refresh();
   }, 'Targets not saved. Try again.');
 
-  const form = h('form', { novalidate: true, onsubmit: saveTargets },
-    numberField('Calories', 'calories', targets?.calories),
+  const worked = h('div', { class: 'worked', 'aria-live': 'polite' });
+  const form = h('form', { novalidate: true, onsubmit: saveTargets, oninput: () => showWorked() },
     h('div', { class: 'three' }, MACROS.map(([key, label]) => numberField(label, key, targets?.[key], '(g)'))),
+    worked,
     h('button', { class: 'btn main', type: 'submit' }, 'Save targets'));
+  function showWorked() {
+    const calories = caloriesFrom(Object.fromEntries(GRAMS.map((k) => [k, readNumber(form.elements[k].value)])));
+    const old = targets?.calories;
+    worked.replaceChildren(...[
+      h('b', { class: 'num' }, calories == null ? '– calories a day' : `${whole(calories)} calories a day`),
+      h('p', { class: 'soft' }, calories == null ? 'Fill in all three and your calories are worked out for you.' : 'Worked out for you: 4 for each gram of protein or carbs, 9 for each gram of fat.'),
+      old != null && old !== calories && h('p', { class: 'num' }, `Your target stays at ${whole(old)} until you save.`),
+    ].filter(Boolean));
+  }
+  showWorked();
 
   const picker = h('input', { type: 'file', accept: '.json,application/json', hidden: true, 'aria-label': 'Backup file' });
   picker.addEventListener('change', guard(async () => {
@@ -719,7 +776,7 @@ async function settingsScreen() {
   return [
     h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Settings')),
     installNote(),
-    h('section', {}, h('h2', {}, 'Daily targets'), h('p', { class: 'soft' }, 'Leave a box empty if you don’t want a target for it.'), form),
+    h('section', {}, h('h2', {}, 'Daily targets'), h('p', { class: 'soft' }, 'Enter the grams you’re aiming for each day.'), form),
     h('section', {}, h('h2', {}, 'Backup'),
       h('p', {}, 'Your food and saved meals are only on this phone. Export a backup now and then, and keep the file somewhere safe.'),
       h('p', { class: 'soft' }, lastBackup ? `Last export: ${longDay(dayKey(new Date(lastBackup)))}` : 'You have not exported a backup yet.'),
@@ -847,17 +904,20 @@ async function draw() {
   const [route, arg, arg2] = location.hash.slice(1).split('/');
   let tab = route;
   let page;
+  let up = null; // the screen the back arrow goes to; the five main screens have none
   try {
-    if (route === 'add' || route === 'foods') { tab = arg === 'meal' ? 'meals' : 'add'; page = await foodScreen(null, whereTo(arg)); } // foods: an address from older versions
+    if (route === 'add' || route === 'foods') { tab = arg === 'meal' ? 'meals' : 'add'; page = await foodScreen(null, whereTo(arg)); up = arg === 'meal' ? '#meal' : whereTo(arg) !== dayKey() ? `#day/${arg}` : null; } // foods: an address from older versions
     else if (route === 'history') page = await historyScreen();
-    else if (route === 'food') { tab = arg2 === 'meal' ? 'meals' : 'add'; page = await foodDetailScreen(arg, whereTo(arg2)); }
-    else if (route === 'build') { tab = arg === 'item' || arg2 === 'meal' ? 'meals' : 'add'; page = await buildScreen(arg, arg2); }
-    else if (route === 'meal' || route === 'meals') { tab = 'meals'; page = route === 'meal' && draft ? await mealScreen() : await mealsScreen(); }
+    else if (route === 'food') { tab = arg2 === 'meal' ? 'meals' : 'add'; page = await foodDetailScreen(arg, whereTo(arg2)); up = addPage(whereTo(arg2)); }
+    else if (route === 'build') { tab = arg === 'item' || arg2 === 'meal' ? 'meals' : 'add'; page = await buildScreen(arg, arg2);
+      up = arg === 'edit' ? `#edit/${arg2}` : arg === 'item' ? '#meal' : RESTAURANTS.some((r) => r.start === arg) ? (arg2 === 'meal' ? '#restaurants' : addPage(whereTo(arg2))) : `#food/${arg}/${whereTo(arg2)}`; }
+    else if (route === 'restaurants') { tab = 'meals'; page = restaurantsScreen(); up = '#meal'; }
+    else if (route === 'meal' || route === 'meals') { tab = 'meals'; up = route === 'meal' && draft ? draft.back : null; page = up ? await mealScreen() : await mealsScreen(); }
     else if (route === 'settings') page = await settingsScreen();
-    else if (route === 'day' && isDay(arg)) { tab = arg === dayKey() ? 'today' : 'history'; page = await dayScreen(arg); }
+    else if (route === 'day' && isDay(arg)) { tab = arg === dayKey() ? 'today' : 'history'; page = await dayScreen(arg); up = '#history'; }
     else {
       const entry = route === 'edit' ? await db.getEntry(arg) : null;
-      if (entry) { tab = entry.date === dayKey() ? 'today' : 'history'; page = await foodScreen(entry); }
+      if (entry) { tab = entry.date === dayKey() ? 'today' : 'history'; page = await foodScreen(entry); up = entry.date === dayKey() ? '#today' : `#day/${entry.date}`; }
       else { tab = 'today'; page = await dayScreen(dayKey()); }
     }
   } catch (err) {
@@ -869,6 +929,7 @@ async function draw() {
   dirty = false;
   shownDay = dayKey();
   $screen.replaceChildren(...page.filter(Boolean));
+  if (up) $screen.querySelector('h1').before(h('a', { class: 'back', href: up, 'aria-label': 'Back', onclick: (e) => { e.preventDefault(); goBack(up); } }));
   for (const link of document.querySelectorAll('.tabs a')) {
     if (link.dataset.tab === tab) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
@@ -876,8 +937,21 @@ async function draw() {
 }
 const refresh = draw;
 
+const addPage = (where) => (where === dayKey() ? '#add' : `#add/${where}`);
+let previous = ''; // the screen before this one
+function goBack(up, sure = false) {
+  const route = location.hash.slice(1).split('/')[0];
+  const typed = route === 'edit' || route === 'build' || (route === 'add' && $screen.querySelector('[name=calories]')?.value);
+  if (dirty && typed && !sure) return toast('This isn’t saved yet.', { label: 'Leave anyway', run: () => goBack(up, true) });
+  dirty = false;
+  // Step back when that is where the arrow points, so the phone's own back swipe stays in order.
+  if (previous === up) history.back(); else location.hash = up;
+}
+
 window.addEventListener('hashchange', async (event) => {
   dirty = false;
+  previous = new URL(event.oldURL).hash;
+  if (!/^#(meal$|add\/meal|food\/|build\/|restaurants)/.test(location.hash)) unfinished();
   if (event.oldURL.includes('#add')) look.scroll = lastScroll;
   const returning = location.hash.startsWith('#add') && /#(food|build)\//.test(event.oldURL);
   look.keep = returning;

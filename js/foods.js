@@ -109,6 +109,9 @@ export function searchFoods(all, text) {
 
 /* ---------- Building a Subway order from its ingredients ---------- */
 
+// Restaurants an order can be built from. start is the word used in the builder's address.
+export const RESTAURANTS = [{ start: 'new', name: 'Subway', what: 'Subs, wraps and salads' }];
+
 export const SIZES = [['six', '6 inch'], ['foot', 'Footlong'], ['wrap', 'Wrap'], ['salad', 'Salad']];
 export const PART_GROUPS = [
   ['Bread', 'Bread'], ['Protein topping', 'Meat and protein'], ['Cheese topping', 'Cheese'],
