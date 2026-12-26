@@ -24,8 +24,11 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - **Never make up, estimate or hand-edit nutrition numbers.** `data/foods.json` comes only from `tools/build_foods.py`, which copies the official files and stops if anything looks wrong. If a download fails, stop and tell the owner.
 - Everyday foods: Canadian Nutrient File 2026, Health Canada (open.canada.ca dataset `1b6139bd-ed7e-4043-bc28-ff00e10f3109`, the "All Resource Data" zip). Values are per 100 g. Only measure type 6 is a portion; type 3 is waste and type 9 is cooking yield.
 - Subway: the newest "CAN_Nutrition_ENG" PDF linked from subway.com/en-ca/menunutrition/nutrition (now `CAN_Nutrition_ENG_9-16-26.pdf`, headed October 2026). Subs are for 6 inch; a footlong is exactly double, as the PDF says.
+- Subway builder: choose size, bread, protein, cheese, veggies and sauces, each from half to triple. From scratch it adds up Subway's published ingredient numbers. From a menu item it uses Subway's number for that item, plus or minus the changes. Footlong doubles everything; a salad doubles only the sauce and already includes its vegetables, as the PDF says.
+- Subway does not publish recipes. `tools/build_foods.py` keeps a recipe only when its ingredients add up to the published item. Items without one take extras only; never guess what is in them.
 - Always show the source on foods, on logged entries and on meal items. If the owner changes the numbers, the source says so.
 - After rebuilding the list, show the owner 10 random foods beside the original numbers. Update the source names in `js/foods.js` and Settings.
+- A logged or saved Subway order keeps its choices in `build` (`{ size, menu, parts }`, using ingredient names as keys) so it can be changed later. Backups must carry it.
 - Logged food and saved meals keep their own copy of the numbers, so a new list never changes the past.
 
 ## Look and feel
@@ -35,7 +38,7 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 
 ## Testing
 - Run `node tests/test.cjs` before every commit (needs Playwright with Chromium). Add a folder name to save screenshots: `node tests/test.cjs /tmp/shots`. Look at them after visual changes.
-- It runs at phone size under `/calorie-tracker/` and covers offline use, updates, backups, the food list, saved meals, and updating from version 1 with food already logged. Keep its parts independent so they run side by side.
+- It runs at phone size under `/calorie-tracker/` and covers offline use, updates, backups, the food list, the Subway builder, saved meals, and updating from version 1 with food already logged. Keep its parts independent so they run side by side.
 - It uses Chromium only. iPhone behaviour (share sheet for export, Home Screen install) has to be checked on a real phone.
 
 ## Files

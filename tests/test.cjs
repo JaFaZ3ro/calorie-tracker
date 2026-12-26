@@ -342,6 +342,70 @@ async function savedMeals(t) {
   });
 }
 
+// Expected totals here were worked out by hand from Subway's October 2026 PDF.
+async function subwayBuilder(t) {
+  const { page, url, seed, h1, tab, has, toast, shot, noSideways } = t;
+  const open = (name) => page.locator('summary', { hasText: name }).click();
+  const part = (name) => page.locator('.part').filter({ has: page.getByText(name, { exact: true }) }).click();
+  const press = (name) => page.getByRole('button', { name, exact: true }).click();
+  const sum = async (text) => { try { await page.locator('.sum', { hasText: text }).waitFor(); } catch { assert.equal(await page.locator('.sum').innerText(), text); } };
+  const find = async (text, group) => { await page.getByLabel('Search foods').fill(text); await page.locator('.list li', { hasText: group }).first().click(); };
+  await seed();
+  await check('customizes a menu sub: take off, double, add, footlong', async () => {
+    await tab('Add Food'); await page.getByText('Search the food list').click(); await h1('Food List');
+    await find('black forest ham', 'Classic sub'); await page.getByText('Customize ingredients').click(); await page.locator('.sum').waitFor();
+    await sum('430 calories'); await shot('18-builder');                     // untouched = Subway's own number
+    await open('Sauces'); await part('Mayonnaise'); await sum('330 calories');
+    await open('Meat and protein'); await press('More Ham, Black Forest'); await press('More Ham, Black Forest'); await sum('390 calories');
+    await open('Veggies'); await part('Pickles'); await sum('391 calories');
+    await press('Footlong'); await sum('782 calories'); await sum('Protein 54, Carbs 98, Fat 20');
+    await noSideways(); await shot('19-builder-open');
+    await page.locator('[name=price]').fill('13.49'); await press('Add food'); await h1('Today');
+    await has('Subway Black Forest Ham (classic sub, your way)'); await has('Footlong (554 g): no Mayonnaise; double Ham, Black Forest; Pickles'); await has('$13.49');
+  });
+  await check('changes the ingredients of a logged sub', async () => {
+    await page.locator('.list').getByText('your way').click(); await h1('Edit Food'); await has('added up from the ingredients you chose');
+    await page.getByText('Change ingredients').click(); await page.locator('.sum').waitFor(); await sum('782 calories');
+    await open('Veggies'); await part('Pickles'); await press('Save changes'); await toast('Changes saved'); await h1('Today');
+    await has('780'); assert.equal(await page.locator('.list li').count(), 3); await has('$13.49');
+  });
+  await check('builds a sub from scratch, with half portions', async () => {
+    await page.goto(url + '#build/new'); await h1('Build Your Subway'); await sum('210 calories'); // Italian bread only
+    await press('Add food'); await toast('Choose at least one thing');
+    await open('Bread'); await part('Multigrain'); await open('Meat and protein'); await part('Chicken, Grilled');
+    await open('Cheese'); await part('Canadian Cheddar'); await open('Veggies'); await part('Lettuce');
+    await open('Sauces'); await part('Chipotle Southwest Sauce'); await press('Less Chipotle Southwest Sauce');
+    await sum('333 calories'); await sum('Protein 23, Carbs 37.5, Fat 11.5');
+    await press('Wrap'); await sum('433 calories'); // wrap is 300 instead of bread at 200
+    await press('Salad'); await press('6 inch'); await sum('333 calories'); // bread and lettuce come back
+  });
+  await check('salad doubles the sauce, and bread without footlong numbers is refused', async () => {
+    await page.goto(url + '#today'); await h1('Today'); await page.goto(url + '#build/new'); await h1('Build Your Subway');
+    await press('Salad'); await open('Meat and protein'); await part('Turkey Breast'); await open('Sauces'); await part('Peppercorn Ranch Sauce');
+    await sum('280 calories'); assert.equal(await page.locator('summary', { hasText: 'Veggies' }).count(), 0); // 50 + 70 + 80 twice
+    await press('6 inch'); await open('Bread'); await part('Gluten Free Bread (as packaged)'); await press('Footlong'); await toast('no footlong numbers');
+    await sum('480 calories'); // still 6 inch: 330 + 70 + 80
+  });
+  await check('a sub with no published recipe only takes extras', async () => {
+    await page.goto(url + '#foods'); await h1('Food List'); await find('bourbon brisket', 'Steak sub'); await page.getByText('Add extras').click(); await has('doesn’t publish what goes into this one');
+    await sum('690 calories'); assert.equal(await page.locator('summary', { hasText: 'Bread' }).count(), 0);
+    await open('Cheese'); await part('Habanero Jack'); await sum('730 calories'); await shot('20-extras');
+  });
+  await check('works inside a saved meal, and survives a backup', async () => {
+    await press('Save as a meal'); await h1('New Meal'); await page.locator('[name=name]').fill('Brisket order'); await page.locator('[name=price]').fill('14');
+    await page.getByText('Change ingredients').click(); await page.locator('.sum').waitFor(); await sum('730 calories');
+    await open('Cheese'); await press('More Habanero Jack'); await press('Save changes'); await h1('New Meal'); await has('Total: 750 calories'); // 1½ times
+    assert.equal(await page.locator('.items li').count(), 1); await shot('21-meal-item');
+    await press('Save meal'); await has('750 calories, $14.00'); await press('Log Brisket order now'); await h1('Today');
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]);
+    const b = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); await toast('Backup exported');
+    await page.evaluate(() => new Promise((ok, no) => { const r = indexedDB.open('calorie-tracker'); r.onerror = no; r.onsuccess = () => { const tx = r.result.transaction(['entries', 'meals'], 'readwrite'); tx.objectStore('entries').clear(); tx.objectStore('meals').clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
+    await t.imp(b); await toast(`Import done: ${b.entries.length + 1} added`);
+    await tab('Today'); await page.locator('.list').getByText('your way').first().click(); await page.getByText('Change ingredients').click(); await page.locator('.sum').waitFor(); await sum('780 calories');
+    await page.setViewportSize({ width: 320, height: 568 }); await open('Meat and protein'); await noSideways(); await shot('22-small-builder');
+  });
+}
+
 // Starts on the first version that was ever published, logs food there, then lets it update itself to this one.
 async function upgradeFromVersion1(t) {
   const { page, url, tab, has } = t;
@@ -373,7 +437,7 @@ async function iphone({ page, url, has }) {
   await Promise.all([
     files().catch(() => {}),
     part(browser, logging), part(browser, backups), part(browser, offlineAndUpdates), part(browser, install),
-    part(browser, foodList), part(browser, savedMeals), part(browser, upgradeFromVersion1),
+    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1),
     part(browser, iphone, 'iPhone 13'),
   ]);
   await browser.close();
