@@ -481,13 +481,51 @@ async function backAndMeals(t) {
     await link('Build from a restaurant'); await h1('Pick a Restaurant'); await shot('23-restaurants'); await back(); await h1('Create a Meal');
     await link('Build from a restaurant'); await page.locator('.list').getByText('Subway').click(); await h1('Build Your Subway');
     await page.locator('summary', { hasText: 'Meat and protein' }).click(); await page.locator('.part').filter({ hasText: 'Turkey Breast' }).click();
-    await back(); await toast('This isn’t saved yet'); await press('Add to meal'); await h1('Create a Meal');
+    await back(); await toast('This isn’t saved yet'); await press('Add to meal'); await h1('Create a Meal'); assert(await page.locator('#toast').isHidden()); // the warning is over
     await link('Add a food'); await h1('Add to Meal'); await page.locator('[name=name]').fill('Cola'); await page.locator('[name=calories]').fill('140'); await press('Add to meal');
     await h1('Create a Meal'); await page.locator('[name=price]').fill('15.25'); await noSideways(); await shot('24-create-meal');
     await back(); await h1('Add Food'); await press('Finish your meal'); await h1('Create a Meal'); assert.equal(await page.locator('.items li').count(), 2); // back keeps it
     await press('Add to today'); await h1('Today'); await has('Subway sub: Turkey Breast + 1 more'); await has('$15.25'); await has('1,340 of 2,000'); // 210 + 70 + 140
     await tab('Saved Meals'); await has('Save an order you have often'); await press('Create a meal'); await h1('Create a Meal'); // logging it did not save it, and it is finished
     assert.equal(await page.locator('.items li').count(), 0); await press('Discard meal'); await h1('Saved Meals');
+  });
+}
+
+// Totals worked out by hand from each restaurant's published numbers.
+async function otherRestaurants(t) {
+  const { page, url, seed, h1, tab, has, toast, shot, noSideways } = t;
+  const press = (name) => page.getByRole('button', { name, exact: true }).click();
+  const open = (name) => page.locator('summary').filter({ has: page.locator('b').getByText(name, { exact: true }) }).click();
+  const part = (name) => page.locator('details[open] .part').filter({ has: page.getByText(name, { exact: true }) }).click();
+  const sum = async (text) => { try { await page.locator('.sum', { hasText: text }).waitFor(); } catch { assert.equal(await page.locator('.sum').innerText(), text); } };
+  const start = async (name, title) => { await page.goto(url + '#today'); await h1('Today'); await page.goto(url + '#restaurants'); await h1('Pick a Restaurant'); await page.locator('.list').getByText(name, { exact: true }).click(); await h1(title); };
+  await seed();
+  await check('Chipotle: burrito, bowl and tacos add up, and can be changed after logging', async () => {
+    await tab('Add Food'); await page.locator('[name=name]').fill('chipotle'); await page.getByText('Build a Chipotle order').click(); await h1('Build Your Chipotle');
+    await press('Add food'); await toast('Choose at least one thing');
+    await open('Protein'); await part('Chicken'); await open('Rice'); await part('White rice (cilantro-lime)'); await open('Beans'); await part('Black beans'); await open('Toppings'); await part('Cheese'); await part('Guacamole');
+    await sum('1,170 calories'); await sum('60.5'); await sum('120'); await sum('51.5'); await shot('25-chipotle');
+    await press('Bowl'); await sum('850 calories'); await press('3 tacos'); await sum('1,060 calories'); await press('Burrito'); await sum('1,170 calories');
+    await page.locator('[name=price]').fill('16'); await press('Add food'); await h1('Today'); await page.locator('.list').getByText('Chipotle burrito: Chicken').click();
+    await has('Source: Chipotle Canada nutrition PDF, October 2024'); await page.getByText('Change ingredients').click(); await sum('1,170 calories');
+    await open('Protein'); await press('More Chicken'); await press('More Chicken'); await sum('1,350 calories'); await press('Save changes'); await h1('Today'); await has('1,350');
+  });
+  await check('barBURRITO: its own size rules, shared beans, and flagged numbers', async () => {
+    await start('barBURRITO', 'Build Your barBURRITO'); await press('Regular burrito'); await open('Protein'); await part('Mild chicken');
+    await open('Beans, rice and cheese'); await part('Black beans'); await sum('681 calories'); await part('Pinto beans'); await sum('681 calories'); await has('This number looks wrong');
+    await press('Large burrito'); await sum('934 calories'); await shot('26-barburrito');
+    await start('barBURRITO', 'Build Your barBURRITO'); await press('3 tacos'); await open('Tortilla'); await part('Hard shell'); await open('Protein'); await part('Fish'); await open('Beans, rice and cheese'); await part('Cheese'); await sum('975 calories');
+  });
+  await check('Pita Pit: sizes, missing sizes, meals and backups', async () => {
+    await start('Pita Pit', 'Build Your Pita Pit'); await open('Protein'); await part('Pepperoni'); await sum('260 calories'); await press('Regular pita'); await toast('no numbers for this size of: Pepperoni'); await sum('150 calories');
+    await press('Small pita'); await sum('260 calories'); await part('Pepperoni'); await press('Regular pita');
+    await part('Gyro'); await open('Toppings'); await part('Feta cheese'); await open('Sauces'); await part('Tzatziki'); await sum('660 calories'); await press('XL pita'); await sum('1,170 calories'); await press('Large bowl'); await sum('510 calories'); await press('XL pita');
+    await page.setViewportSize({ width: 320, height: 568 }); await noSideways(); await shot('27-pitapit-small');
+    await press('Add to meal'); await h1('Create a Meal'); await has('Total: 1,170 calories'); await page.locator('[name=name]').fill('Gyro XL'); await press('Save meal'); await h1('Saved Meals');
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]);
+    const b = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); await toast('Backup exported'); assert.equal(b.meals[0].items[0].build.shop, 'pitapit');
+    b.meals[0].id = 'again'; b.meals[0].name = 'Gyro again'; await t.imp(b); await toast('1 added');
+    await tab('Saved Meals'); await page.getByText('Gyro again').first().click(); await page.locator('.items').waitFor(); await page.getByText('Change ingredients').click(); await sum('1,170 calories');
   });
 }
 
@@ -500,7 +538,7 @@ async function iphone({ page, url, has }) {
   await Promise.all([
     files().catch(() => {}),
     part(browser, logging), part(browser, backups), part(browser, offlineAndUpdates), part(browser, install),
-    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, backAndMeals),
+    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, backAndMeals), part(browser, otherRestaurants),
     part(browser, iphone, 'iPhone 13'),
   ]);
   await browser.close();

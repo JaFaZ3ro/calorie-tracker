@@ -184,6 +184,7 @@ h1.long { font-size: 1.625rem; overflow-wrap: anywhere; }
 .published p { margin-top: .375rem; }
 
 /* Build a Subway order */
+.pick.two { grid-template-columns: 1fr 1fr; }
 .pick.four { grid-template-columns: repeat(4, auto); }
 .pick:not(.four):has(> :nth-child(2):last-child) { grid-template-columns: 1fr 1fr; }
 .groups { border-top: 1px solid var(--line); }

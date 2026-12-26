@@ -10,6 +10,7 @@ const FILES = [
   'js/db.js',
   'js/foods.js',
   'data/foods.json',
+  'data/restaurants.json',
   'manifest.webmanifest',
   'fonts/atkinson-next.woff2',
   'icons/icon-192.png',

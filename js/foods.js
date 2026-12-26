@@ -109,9 +109,6 @@ export function searchFoods(all, text) {
 
 /* ---------- Building a Subway order from its ingredients ---------- */
 
-// Restaurants an order can be built from. start is the word used in the builder's address.
-export const RESTAURANTS = [{ start: 'new', name: 'Subway', what: 'Subs, wraps and salads' }];
-
 export const SIZES = [['six', '6 inch'], ['foot', 'Footlong'], ['wrap', 'Wrap'], ['salad', 'Salad']];
 export const PART_GROUPS = [
   ['Bread', 'Bread'], ['Protein topping', 'Meat and protein'], ['Cheese topping', 'Cheese'],
@@ -175,5 +172,53 @@ export function describeBuild(build, { byId, byKey }) {
     portion: `${size} (${grams} g)${list.length ? `: ${list.join('; ')}` : ''}`,
     source: byKey.get(ITALIAN).source + (list.length ? ', added up from the ingredients you chose' : ''),
     ...numbers,
+  };
+}
+
+/* ---------- Building an order from the other restaurants ---------- */
+
+// data/restaurants.json is made by tools/build_restaurants.py from the restaurants' own numbers, never by hand.
+// Subway has its own builder above, because its PDF also covers menu items and footlongs.
+export const isShop = (id) => /^[a-z]+$/.test(id ?? '') && !['new', 'edit', 'item'].includes(id);
+let loadingShops;
+export function loadShops() {
+  loadingShops ??= fetch('data/restaurants.json')
+    .then((res) => { if (!res.ok) throw new Error(`Restaurants: ${res.status}`); return res.json(); })
+    .then((shops) => shops.map((shop) => {
+      const parts = shop.parts.map(([name, group, sizes]) => ({ key: `${group}|${name}`, name, group, sizes }));
+      return { ...shop, parts, byKey: new Map(parts.map((p) => [p.key, p])) };
+    }))
+    .catch((err) => { loadingShops = undefined; throw err; });
+  return loadingShops;
+}
+
+// What one regular helping of an ingredient adds, in the size being made. sharing: another kind of beans is in there too.
+export function helping(part, size, sharing = false) {
+  const [times, calories, protein, carbs, fat] = part.sizes[size].map((n, i) => (i === 0 && sharing ? n / 2 : n));
+  return { calories: calories * times, protein: protein * times, carbs: carbs * times, fat: fat * times };
+}
+export const looksWrong = (part, size) => part.sizes[size][5] === 1; // the restaurant's own number can't be right
+
+// order = { shop, size, parts: { ingredient key: how much } }
+export function totalOfOrder(order, shop) {
+  const [shared = [], sizes = []] = shop.share ?? [];
+  const sharing = sizes.includes(order.size) && shared.every((k) => order.parts[k]);
+  const out = { calories: 0, protein: 0, carbs: 0, fat: 0 };
+  for (const [key, n] of Object.entries(order.parts)) {
+    const one = helping(shop.byKey.get(key), order.size, sharing && shared.includes(key));
+    for (const k of Object.keys(out)) out[k] += one[k] * n;
+  }
+  return { calories: Math.round(out.calories), protein: tidy(out.protein), carbs: tidy(out.carbs), fat: tidy(out.fat) };
+}
+
+export function describeOrder(order, shop) {
+  const [, label, noun] = shop.sizes.find(([k]) => k === order.size);
+  const chosen = shop.parts.filter((p) => order.parts[p.key]);
+  const mains = chosen.filter((p) => p.group === 'Protein').map((p) => p.name);
+  return {
+    name: `${shop.name} ${noun}: ${mains.join(' + ') || 'no protein'}`,
+    portion: `${label}: ${chosen.map((p) => (order.parts[p.key] === 1 ? p.name : `${howMuch(order.parts[p.key]).toLowerCase()} ${p.name}`)).join('; ')}`,
+    source: `${shop.source}, added up from the ingredients you chose`,
+    ...totalOfOrder(order, shop),
   };
 }
