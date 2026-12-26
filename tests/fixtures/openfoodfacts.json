@@ -1,0 +1,1081 @@
+{
+ "3017620422003": {
+  "code": "3017620422003",
+  "errors": [],
+  "product": {
+   "brands": "Ferrero, Nutella",
+   "code": "3017620422003",
+   "nutrition": {
+    "aggregated_set": {
+     "nutrients": {
+      "carbohydrates": {
+       "source": "manufacturer",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "g",
+       "value": 57.5
+      },
+      "energy": {
+       "source": "manufacturer",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "kJ",
+       "value": 2252,
+       "value_computed": 2227.9
+      },
+      "energy-kcal": {
+       "source": "manufacturer",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "kcal",
+       "value": 539,
+       "value_computed": 533.3
+      },
+      "energy-kj": {
+       "source": "manufacturer",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "kJ",
+       "value": 2252,
+       "value_computed": 2227.9
+      },
+      "fat": {
+       "source": "manufacturer",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "g",
+       "value": 30.9
+      },
+      "fiber": {
+       "source": "packaging",
+       "source_index": 2,
+       "source_per": "100g",
+       "unit": "g",
+       "value": 0
+      },
+      "proteins": {
+       "source": "manufacturer",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "g",
+       "value": 6.3
+      }
+     },
+     "per": "100g",
+     "preparation": "as_sold"
+    },
+    "input_sets": [
+     {
+      "nutrients": {
+       "carbohydrates": {
+        "unit": "g",
+        "value": 57.5,
+        "value_string": "57.5"
+       },
+       "energy-kcal": {
+        "unit": "kcal",
+        "value": 539,
+        "value_computed": 533.3,
+        "value_string": "539"
+       },
+       "energy-kj": {
+        "unit": "kJ",
+        "value": 2252,
+        "value_computed": 2227.9,
+        "value_string": "2252"
+       },
+       "fat": {
+        "unit": "g",
+        "value": 30.9,
+        "value_string": "30.9"
+       },
+       "proteins": {
+        "unit": "g",
+        "value": 6.3,
+        "value_string": "6.3"
+       }
+      },
+      "per": "100g",
+      "per_quantity": 100,
+      "per_unit": "g",
+      "preparation": "as_sold",
+      "source": "manufacturer"
+     },
+     {
+      "nutrients": {
+       "carbohydrates": {
+        "unit": "g",
+        "value": 8.6,
+        "value_string": "8.6"
+       },
+       "energy-kcal": {
+        "unit": "kcal",
+        "value": 80,
+        "value_computed": 79.4,
+        "value_string": "80"
+       },
+       "energy-kj": {
+        "unit": "kJ",
+        "value": 336,
+        "value_computed": 331.7,
+        "value_string": "336"
+       },
+       "fat": {
+        "unit": "g",
+        "value": 4.6,
+        "value_string": "4.6"
+       },
+       "proteins": {
+        "unit": "g",
+        "value": 0.9,
+        "value_string": "0.9"
+       }
+      },
+      "per": "serving",
+      "per_quantity": 15,
+      "per_unit": "g",
+      "preparation": "as_sold",
+      "source": "manufacturer"
+     },
+     {
+      "last_updated_t": 1772535280,
+      "nutrients": {
+       "carbohydrates": {
+        "unit": "g",
+        "value": 57.5,
+        "value_string": "57.5"
+       },
+       "energy-kcal": {
+        "unit": "kcal",
+        "value": 539,
+        "value_computed": 533.3,
+        "value_string": "539"
+       },
+       "energy-kj": {
+        "unit": "kJ",
+        "value": 2252,
+        "value_computed": 2227.9,
+        "value_string": "2252"
+       },
+       "fat": {
+        "unit": "g",
+        "value": 30.9,
+        "value_string": "30.9"
+       },
+       "fiber": {
+        "unit": "g",
+        "value": 0,
+        "value_string": "0"
+       },
+       "proteins": {
+        "unit": "g",
+        "value": 6.3,
+        "value_string": "6.3"
+       }
+      },
+      "per": "100g",
+      "per_quantity": 100,
+      "per_unit": "g",
+      "preparation": "as_sold",
+      "source": "packaging"
+     },
+     {
+      "nutrients": {
+       "carbohydrates": {
+        "modifier": "~",
+        "unit": "g",
+        "value": 57.88396,
+        "value_string": "57.88396"
+       },
+       "energy": {
+        "modifier": "~",
+        "unit": "kJ",
+        "value": 2186.45,
+        "value_string": "2186.45"
+       },
+       "energy-kcal": {
+        "modifier": "~",
+        "unit": "kcal",
+        "value": 522.6782,
+        "value_computed": 520.87349,
+        "value_string": "522.6782"
+       },
+       "energy-kj": {
+        "modifier": "~",
+        "unit": "kJ",
+        "value": 2186.45,
+        "value_computed": 2176.329195,
+        "value_string": "2186.45"
+       },
+       "fat": {
+        "modifier": "~",
+        "unit": "g",
+        "value": 28.43355,
+        "value_string": "28.43355"
+       },
+       "fiber": {
+        "modifier": "~",
+        "unit": "g",
+        "value": 3.67525,
+        "value_string": "3.67525"
+       },
+       "proteins": {
+        "modifier": "~",
+        "unit": "g",
+        "value": 6.52845,
+        "value_string": "6.52845"
+       }
+      },
+      "per": "100g",
+      "per_quantity": 100,
+      "per_unit": "g",
+      "preparation": "as_sold",
+      "source": "estimate",
+      "source_description": "Estimate from ingredients"
+     }
+    ]
+   },
+   "product_name": "Nutella",
+   "product_name_en": "Nutella",
+   "product_quantity": 400,
+   "product_quantity_unit": "g",
+   "quantity": "400 g e",
+   "schema_version": 1004,
+   "serving_quantity_unit": "g"
+  },
+  "result": {
+   "id": "product_found",
+   "lc_name": "Product found",
+   "name": "Product found"
+  },
+  "status": "success",
+  "warnings": []
+ },
+ "5449000000996": {
+  "code": "5449000000996",
+  "errors": [],
+  "product": {
+   "brands": "COCA-COLA SERVICES SA/NV",
+   "code": "5449000000996",
+   "nutrition": {
+    "aggregated_set": {
+     "nutrients": {
+      "carbohydrates": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "g",
+       "value": 10.9
+      },
+      "energy": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "kJ",
+       "value": 185,
+       "value_computed": 185.3
+      },
+      "energy-kcal": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "kcal",
+       "value": 44,
+       "value_computed": 43.6
+      },
+      "energy-kj": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "kJ",
+       "value": 185,
+       "value_computed": 185.3
+      },
+      "fat": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "g",
+       "value": 0
+      },
+      "proteins": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "g",
+       "value": 0
+      }
+     },
+     "per": "100g",
+     "preparation": "as_sold"
+    },
+    "input_sets": [
+     {
+      "last_updated_t": 1771584539,
+      "nutrients": {
+       "carbohydrates": {
+        "unit": "g",
+        "value": 10.9,
+        "value_string": "10.9"
+       },
+       "energy-kcal": {
+        "unit": "kcal",
+        "value": 44,
+        "value_computed": 43.6,
+        "value_string": "44"
+       },
+       "energy-kj": {
+        "unit": "kJ",
+        "value": 185,
+        "value_computed": 185.3,
+        "value_string": "185"
+       },
+       "fat": {
+        "unit": "g",
+        "value": 0,
+        "value_string": "0"
+       },
+       "proteins": {
+        "unit": "g",
+        "value": 0,
+        "value_string": "0"
+       }
+      },
+      "per": "100g",
+      "per_quantity": 100,
+      "per_unit": "g",
+      "preparation": "as_sold",
+      "source": "packaging"
+     },
+     {
+      "nutrients": {
+       "carbohydrates": {
+        "unit": "g",
+        "value": 10.6,
+        "value_string": "10.6"
+       },
+       "energy-kcal": {
+        "unit": "kcal",
+        "value_computed": 42.4
+       },
+       "energy-kj": {
+        "unit": "kJ",
+        "value": 180,
+        "value_computed": 180.2,
+        "value_string": "180"
+       },
+       "fat": {
+        "unit": "g",
+        "value": 0,
+        "value_string": "0"
+       },
+       "proteins": {
+        "unit": "g",
+        "value": 0,
+        "value_string": "0"
+       }
+      },
+      "per": "100ml",
+      "per_quantity": 100,
+      "per_unit": "ml",
+      "preparation": "as_sold",
+      "source": "packaging"
+     },
+     {
+      "nutrients": {
+       "carbohydrates": {
+        "unit": "g",
+        "value": 10.6,
+        "value_string": "10.6"
+       },
+       "energy-kcal": {
+        "unit": "kcal",
+        "value": 139,
+        "value_computed": 42.4,
+        "value_string": "139"
+       },
+       "energy-kj": {
+        "unit": "kJ",
+        "value_computed": 180.2
+       },
+       "fat": {
+        "unit": "g",
+        "value": 0,
+        "value_string": "0"
+       },
+       "proteins": {
+        "unit": "g",
+        "value": 0,
+        "value_string": "0"
+       }
+      },
+      "per": "serving",
+      "per_quantity": 330,
+      "per_unit": "ml",
+      "preparation": "as_sold",
+      "source": "packaging"
+     },
+     {
+      "nutrients": {},
+      "per": "100g",
+      "per_quantity": 100,
+      "per_unit": "g",
+      "preparation": "as_sold",
+      "source": "estimate",
+      "source_description": "Estimate from ingredients"
+     }
+    ]
+   },
+   "product_name": "Coca-Cola Original",
+   "product_name_en": "Coca-Cola Original",
+   "product_quantity": 330,
+   "product_quantity_unit": "ml",
+   "quantity": "330 ml",
+   "schema_version": 1004,
+   "serving_quantity": 330,
+   "serving_quantity_unit": "ml",
+   "serving_size": "1 portion (330 ml)"
+  },
+  "result": {
+   "id": "product_found",
+   "lc_name": "Product found",
+   "name": "Product found"
+  },
+  "status": "success",
+  "warnings": []
+ },
+ "0055577105436": {
+  "code": "0055577105436",
+  "errors": [],
+  "product": {
+   "brands": "Quaker",
+   "code": "0055577105436",
+   "nutrition": {
+    "aggregated_set": {
+     "nutrients": {
+      "carbohydrates": {
+       "source": "packaging",
+       "source_index": 1,
+       "source_per": "serving",
+       "unit": "g",
+       "value": 73.5294117647059
+      },
+      "energy": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "kJ",
+       "value": 1763
+      },
+      "energy-kcal": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "kcal",
+       "value": 421.56862745098
+      },
+      "energy-kj": {
+       "modifier": "~",
+       "source": "packaging",
+       "source_index": 1,
+       "source_per": "serving",
+       "unit": "kJ",
+       "value": 1906.86274509804
+      },
+      "fat": {
+       "source": "packaging",
+       "source_index": 1,
+       "source_per": "serving",
+       "unit": "g",
+       "value": 11.7647058823529
+      },
+      "fiber": {
+       "source": "packaging",
+       "source_index": 1,
+       "source_per": "serving",
+       "unit": "g",
+       "value": 6.86274509803922
+      },
+      "proteins": {
+       "source": "packaging",
+       "source_index": 1,
+       "source_per": "serving",
+       "unit": "g",
+       "value": 9.80392156862745
+      }
+     },
+     "per": "100g",
+     "preparation": "as_sold"
+    },
+    "input_sets": [
+     {
+      "nutrients": {
+       "energy-kcal": {
+        "unit": "kcal",
+        "value": 421.56862745098,
+        "value_string": "421.56862745098"
+       }
+      },
+      "per": "100g",
+      "per_quantity": 100,
+      "per_unit": "g",
+      "preparation": "as_sold",
+      "source": "packaging"
+     },
+     {
+      "last_updated_t": 1772385326,
+      "nutrients": {
+       "carbohydrates": {
+        "unit": "g",
+        "value": 75,
+        "value_string": "75"
+       },
+       "energy-kcal": {
+        "unit": "kcal",
+        "value": 430,
+        "value_computed": 462,
+        "value_string": "430"
+       },
+       "energy-kj": {
+        "unit": "kJ",
+        "value_computed": 1945
+       },
+       "fat": {
+        "unit": "g",
+        "value": 12,
+        "value_string": "12"
+       },
+       "fiber": {
+        "unit": "g",
+        "value": 7,
+        "value_string": "7"
+       },
+       "proteins": {
+        "unit": "g",
+        "value": 10,
+        "value_string": "10"
+       }
+      },
+      "per": "serving",
+      "per_quantity": 102,
+      "per_unit": "g",
+      "preparation": "as_sold",
+      "source": "packaging"
+     },
+     {
+      "nutrients": {},
+      "per": "100g",
+      "per_quantity": 100,
+      "per_unit": "g",
+      "preparation": "as_sold",
+      "source": "estimate",
+      "source_description": "Estimate from ingredients"
+     }
+    ]
+   },
+   "product_name": "Croque Nature",
+   "product_name_en": "Croque Nature Saveur Miel et Noix",
+   "quantity": "",
+   "schema_version": 1004,
+   "serving_quantity": 102,
+   "serving_quantity_unit": "g",
+   "serving_size": "102 g"
+  },
+  "result": {
+   "id": "product_found",
+   "lc_name": "Product found",
+   "name": "Product found"
+  },
+  "status": "success",
+  "warnings": []
+ },
+ "0068100084245": {
+  "code": "0068100084245",
+  "errors": [],
+  "product": {
+   "brands": "Kraft",
+   "code": "0068100084245",
+   "nutrition": {
+    "aggregated_set": {
+     "nutrients": {
+      "carbohydrates": {
+       "source": "packaging",
+       "source_index": 1,
+       "source_per": "serving",
+       "unit": "g",
+       "value": 20
+      },
+      "energy": {
+       "modifier": "~",
+       "source": "packaging",
+       "source_index": 1,
+       "source_per": "serving",
+       "unit": "kJ",
+       "value": 2706.66666666667
+      },
+      "energy-kcal": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "kcal",
+       "value": 600
+      },
+      "energy-kj": {
+       "modifier": "~",
+       "source": "packaging",
+       "source_index": 1,
+       "source_per": "serving",
+       "unit": "kJ",
+       "value": 2706.66666666667
+      },
+      "fat": {
+       "source": "packaging",
+       "source_index": 1,
+       "source_per": "serving",
+       "unit": "g",
+       "value": 53.3333333333333
+      },
+      "fiber": {
+       "source": "packaging",
+       "source_index": 1,
+       "source_per": "serving",
+       "unit": "g",
+       "value": 6.66666666666667
+      },
+      "proteins": {
+       "source": "packaging",
+       "source_index": 1,
+       "source_per": "serving",
+       "unit": "g",
+       "value": 20
+      }
+     },
+     "per": "100g",
+     "preparation": "as_sold"
+    },
+    "input_sets": [
+     {
+      "nutrients": {
+       "energy-kcal": {
+        "unit": "kcal",
+        "value": 600,
+        "value_string": "600"
+       }
+      },
+      "per": "100g",
+      "per_quantity": 100,
+      "per_unit": "g",
+      "preparation": "as_sold",
+      "source": "packaging"
+     },
+     {
+      "last_updated_t": 1771770073,
+      "nutrients": {
+       "carbohydrates": {
+        "unit": "g",
+        "value": 3,
+        "value_string": "3"
+       },
+       "energy-kcal": {
+        "unit": "kcal",
+        "value": 90,
+        "value_computed": 98,
+        "value_string": "90"
+       },
+       "energy-kj": {
+        "unit": "kJ",
+        "value_computed": 406
+       },
+       "fat": {
+        "unit": "g",
+        "value": 8,
+        "value_string": "8"
+       },
+       "fiber": {
+        "unit": "g",
+        "value": 1,
+        "value_string": "1"
+       },
+       "proteins": {
+        "unit": "g",
+        "value": 3,
+        "value_string": "3"
+       }
+      },
+      "per": "serving",
+      "per_quantity": 15,
+      "per_unit": "g",
+      "preparation": "as_sold",
+      "source": "packaging"
+     },
+     {
+      "nutrients": {},
+      "per": "100g",
+      "per_quantity": 100,
+      "per_unit": "g",
+      "preparation": "as_sold",
+      "source": "estimate",
+      "source_description": "Estimate from ingredients"
+     }
+    ]
+   },
+   "product_name": "Smooth Peanut Butter",
+   "product_name_en": "Smooth Peanut Butter",
+   "product_quantity": 1000,
+   "product_quantity_unit": "g",
+   "quantity": "1kg",
+   "schema_version": 1004,
+   "serving_quantity": 15,
+   "serving_quantity_unit": "g",
+   "serving_size": "1 tbsp (15 g)"
+  },
+  "result": {
+   "id": "product_found",
+   "lc_name": "Product found",
+   "name": "Product found"
+  },
+  "status": "success",
+  "warnings": []
+ },
+ "0064100108219": {
+  "code": "0064100108219",
+  "errors": [],
+  "product": {
+   "brands": "Kellogg's, kellanova",
+   "code": "0064100108219",
+   "nutrition": {
+    "aggregated_set": {
+     "nutrients": {
+      "carbohydrates": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "g",
+       "value": 89.285714285714
+      },
+      "energy": {
+       "modifier": "~",
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "kJ",
+       "value": 1639.28571428571
+      },
+      "energy-kcal": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "kcal",
+       "value": 392.85714285714,
+       "value_computed": 385.714285714284
+      },
+      "energy-kj": {
+       "modifier": "~",
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "kJ",
+       "value": 1639.28571428571
+      },
+      "fat": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "g",
+       "value": 0
+      },
+      "fiber": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "g",
+       "value": 0
+      },
+      "proteins": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "100g",
+       "unit": "g",
+       "value": 7.1428571428571
+      }
+     },
+     "per": "100g",
+     "preparation": "as_sold"
+    },
+    "input_sets": [
+     {
+      "last_updated_t": 1775041346,
+      "nutrients": {
+       "carbohydrates": {
+        "unit": "g",
+        "value": 89.285714285714,
+        "value_string": "89.285714285714"
+       },
+       "energy-kcal": {
+        "unit": "kcal",
+        "value": 392.85714285714,
+        "value_computed": 385.714285714284,
+        "value_string": "392.85714285714"
+       },
+       "energy-kj": {
+        "unit": "kJ",
+        "value_computed": 1639.28571428571
+       },
+       "fat": {
+        "unit": "g",
+        "value": 0,
+        "value_string": "0"
+       },
+       "fiber": {
+        "unit": "g",
+        "value": 0,
+        "value_string": "0"
+       },
+       "proteins": {
+        "unit": "g",
+        "value": 7.1428571428571,
+        "value_string": "7.1428571428571"
+       }
+      },
+      "per": "100g",
+      "per_quantity": 100,
+      "per_unit": "g",
+      "preparation": "as_sold",
+      "source": "packaging"
+     },
+     {
+      "nutrients": {},
+      "per": "100g",
+      "per_quantity": 100,
+      "per_unit": "g",
+      "preparation": "as_sold",
+      "source": "estimate",
+      "source_description": "Estimate from ingredients"
+     }
+    ]
+   },
+   "product_name": "Frosted flakes cereal",
+   "product_name_en": "Frosted flakes cereal",
+   "product_quantity": 650,
+   "product_quantity_unit": "g",
+   "quantity": "650 g",
+   "schema_version": 1004,
+   "serving_quantity": 28,
+   "serving_quantity_unit": "g",
+   "serving_size": "28 g"
+  },
+  "result": {
+   "id": "product_found",
+   "lc_name": "Product found",
+   "name": "Product found"
+  },
+  "status": "success",
+  "warnings": []
+ },
+ "0057000013165": {
+  "code": "0057000013165",
+  "errors": [],
+  "product": {
+   "brands": "Heinz",
+   "code": "0057000013165",
+   "nutrition": {
+    "aggregated_set": {
+     "nutrients": {
+      "carbohydrates": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "serving",
+       "unit": "g",
+       "value": 33.3333333333333
+      },
+      "energy": {
+       "modifier": "~",
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "serving",
+       "unit": "kJ",
+       "value": 589.333333333333
+      },
+      "energy-kcal": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "serving",
+       "unit": "kcal",
+       "value": 133.333333333333,
+       "value_computed": 20.8
+      },
+      "energy-kj": {
+       "modifier": "~",
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "serving",
+       "unit": "kJ",
+       "value": 589.333333333333
+      },
+      "fat": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "serving",
+       "unit": "g",
+       "value": 0.0
+      },
+      "fiber": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "serving",
+       "unit": "g",
+       "value": 0.0
+      },
+      "proteins": {
+       "source": "packaging",
+       "source_index": 0,
+       "source_per": "serving",
+       "unit": "g",
+       "value": 1.33333333333333
+      }
+     },
+     "per": "100ml",
+     "preparation": "as_sold"
+    },
+    "input_sets": [
+     {
+      "last_updated_t": 1775035817,
+      "nutrients": {
+       "carbohydrates": {
+        "unit": "g",
+        "value": 5,
+        "value_string": "5"
+       },
+       "energy-kcal": {
+        "unit": "kcal",
+        "value": 20,
+        "value_computed": 20.8,
+        "value_string": "20"
+       },
+       "energy-kj": {
+        "unit": "kJ",
+        "value_computed": 88.4
+       },
+       "fat": {
+        "unit": "g",
+        "value": 0,
+        "value_string": "0"
+       },
+       "fiber": {
+        "unit": "g",
+        "value": 0,
+        "value_string": "0"
+       },
+       "proteins": {
+        "unit": "g",
+        "value": 0.2,
+        "value_string": "0.2"
+       }
+      },
+      "per": "serving",
+      "per_quantity": 15,
+      "per_unit": "ml",
+      "preparation": "as_sold",
+      "source": "packaging"
+     },
+     {
+      "nutrients": {
+       "carbohydrates": {
+        "modifier": "~",
+        "unit": "g",
+        "value": 31.842765,
+        "value_string": "31.842765"
+       },
+       "energy": {
+        "modifier": "~",
+        "unit": "kJ",
+        "value": 650.6923,
+        "value_string": "650.6923"
+       },
+       "energy-kcal": {
+        "modifier": "~",
+        "unit": "kcal",
+        "value": 153.39918,
+        "value_computed": 151.464594,
+        "value_string": "153.39918"
+       },
+       "energy-kj": {
+        "modifier": "~",
+        "unit": "kJ",
+        "value": 650.6923,
+        "value_computed": 641.346012,
+        "value_string": "650.6923"
+       },
+       "fat": {
+        "modifier": "~",
+        "unit": "g",
+        "value": 0.594826,
+        "value_string": "0.594826"
+       },
+       "fiber": {
+        "modifier": "~",
+        "unit": "g",
+        "value": 3.23448,
+        "value_string": "3.23448"
+       },
+       "proteins": {
+        "modifier": "~",
+        "unit": "g",
+        "value": 3.03144,
+        "value_string": "3.03144"
+       }
+      },
+      "per": "100g",
+      "per_quantity": 100,
+      "per_unit": "g",
+      "preparation": "as_sold",
+      "source": "estimate",
+      "source_description": "Estimate from ingredients"
+     }
+    ]
+   },
+   "product_name": "Tomato Ketchup",
+   "product_name_en": "Tomato Ketchup",
+   "product_quantity": 750,
+   "product_quantity_unit": "ml",
+   "serving_quantity": 15,
+   "serving_quantity_unit": "ml",
+   "serving_size": "1 portion (15 ml)"
+  },
+  "result": {
+   "id": "product_found",
+   "lc_name": "Product found",
+   "name": "Product found"
+  },
+  "status": "success",
+  "warnings": []
+ },
+ "0055000198592": {
+  "code": "0055000198592",
+  "errors": [
+   {
+    "field": {
+     "id": "code",
+     "value": "0055000198592"
+    },
+    "impact": {
+     "id": "failure",
+     "lc_name": "Failure",
+     "name": "Failure"
+    },
+    "message": {
+     "id": "product_not_found",
+     "lc_name": "",
+     "name": ""
+    }
+   }
+  ],
+  "result": {
+   "id": "product_not_found",
+   "lc_name": "Product not found",
+   "name": "Product not found"
+  },
+  "status": "failure",
+  "warnings": []
+ }
+}

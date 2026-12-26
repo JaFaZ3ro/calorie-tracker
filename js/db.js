@@ -1,7 +1,7 @@
 // Everything the app remembers lives in this one IndexedDB database on the phone.
 // Never rename DB_NAME, and only ever ADD to upgrade(): changing either can lose saved food.
 const DB_NAME = 'calorie-tracker';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 function upgrade(db, oldVersion) {
   if (oldVersion < 1) {
@@ -9,6 +9,7 @@ function upgrade(db, oldVersion) {
     db.createObjectStore('settings', { keyPath: 'key' });
   }
   if (oldVersion < 2) db.createObjectStore('meals', { keyPath: 'id' });
+  if (oldVersion < 3) db.createObjectStore('scanned', { keyPath: 'id' }); // foods looked up by barcode; the id is the barcode
 }
 
 let opening;
@@ -59,14 +60,18 @@ export const allMeals = async () => inOrder(await run('meals', 'readonly', (tx) 
 export const putMeal = (meal) => run('meals', 'readwrite', (tx) => { tx.objectStore('meals').put(meal); });
 export const deleteMeal = (id) => run('meals', 'readwrite', (tx) => { tx.objectStore('meals').delete(id); });
 
+export const getScanned = (id) => run('scanned', 'readonly', (tx) => tx.objectStore('scanned').get(id));
+export const allScanned = async () => inOrder(await run('scanned', 'readonly', (tx) => tx.objectStore('scanned').getAll()));
+export const putScanned = (food) => run('scanned', 'readwrite', (tx) => { tx.objectStore('scanned').put(food); });
+
 export const getSetting = async (key) => (await run('settings', 'readonly', (tx) => tx.objectStore('settings').get(key)))?.value;
 export const putSetting = (key, value) => run('settings', 'readwrite', (tx) => { tx.objectStore('settings').put({ key, value }); });
 
 // Adds a backup to what is already here. Nothing is removed; if both have the same item, the newest one wins.
-export async function mergeBackup(entries, meals, targets) {
+export async function mergeBackup(entries, meals, scanned, targets) {
   const count = { added: 0, updated: 0 };
-  await run(['entries', 'meals', 'settings'], 'readwrite', (tx) => {
-    for (const [name, items] of [['entries', entries], ['meals', meals]]) {
+  await run(['entries', 'meals', 'scanned', 'settings'], 'readwrite', (tx) => {
+    for (const [name, items] of [['entries', entries], ['meals', meals], ['scanned', scanned]]) {
       const store = tx.objectStore(name);
       for (const item of items) {
         const req = store.get(item.id);

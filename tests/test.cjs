@@ -4,6 +4,7 @@
 const { chromium, devices } = require('playwright');
 const http = require('http');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const assert = require('assert');
 const { execSync } = require('child_process');
@@ -12,7 +13,7 @@ const ROOT = path.join(__dirname, '..');
 const SHOTS = process.argv[2];
 const WAIT = 5000;
 const TABS = { Today: 'today', 'Add Food': 'add', 'Saved Meals': 'meals', History: 'history', Settings: 'settings' };
-const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', webmanifest: 'application/manifest+json', png: 'image/png', woff2: 'font/woff2', json: 'application/json' };
+const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', webmanifest: 'application/manifest+json', png: 'image/png', woff2: 'font/woff2', json: 'application/json', wasm: 'application/wasm' };
 
 const day = (back) => { const d = new Date(); d.setDate(d.getDate() - back); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const food = (id, name, calories, protein, carbs, fat, price, back = 0) => ({ id, name, calories, protein, carbs, fat, price, date: day(back), createdAt: 1000 + Number(id), updatedAt: 1000 });
@@ -29,7 +30,8 @@ async function check(name, fn) {
 
 // Runs one part. Its checks build on each other, so it stops at its first failure.
 async function part(browser, run, device = 'Pixel 5') {
-  const t = { removed: {}, edit: (_file, body) => body }; // edit lets a test pretend a new version was published
+  const allowed = [];
+  const t = { allow: (what) => allowed.push(what), removed: {}, edit: (_file, body) => body }; // edit lets a test pretend a new version was published
   const missing = [];
   const errors = [];
   const server = http.createServer((req, res) => {
@@ -46,7 +48,7 @@ async function part(browser, run, device = 'Pixel 5') {
   context.setDefaultTimeout(WAIT);
   const page = await context.newPage();
   page.on('pageerror', (e) => errors.push(String(e)));
-  page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+  page.on('console', (m) => m.type() === 'error' && !allowed.some((a) => a.test(m.text())) && errors.push(m.text()));
   const h1 = (text) => page.locator('h1', { hasText: text }).waitFor();
   Object.assign(t, {
     server, context, page, h1, url: `http://localhost:${server.address().port}/calorie-tracker/`,
@@ -88,15 +90,15 @@ async function files() {
     let old;
     try { old = git('show origin/main:sw.js'); } catch { return; } // nothing published yet
     const v = (s) => Number(s.match(/VERSION = (\d+)/)[1]);
-    if (git('diff origin/main --name-only -- index.html css js data fonts icons manifest.webmanifest sw.js').trim()) {
+    if (git('diff origin/main --name-only -- index.html css js lib data fonts icons manifest.webmanifest sw.js').trim()) {
       assert(v(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8')) > v(old), 'raise VERSION in sw.js');
     }
   });
 
   await check('every app file is in the offline list', async () => {
     const sw = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
-    for (const dir of ['css', 'js', 'data', 'icons', 'fonts']) for (const f of fs.readdirSync(path.join(ROOT, dir))) {
-      if (!f.endsWith('.txt')) assert(sw.includes(`'${dir}/${f}'`), `${dir}/${f} missing from sw.js`);
+    for (const dir of ['css', 'js', 'data', 'icons', 'fonts', 'lib/zxing', 'lib/zxing/reader']) for (const f of fs.readdirSync(path.join(ROOT, dir))) {
+      if (!f.endsWith('.txt') && f !== 'reader') assert(sw.includes(`'${dir}/${f}'`), `${dir}/${f} missing from sw.js`);
     }
   });
 }
@@ -467,8 +469,29 @@ async function upgradeFromVersion1(t) {
     t.edit = (_file, body) => body;
     await page.evaluate(() => { window.oldPage = true; document.dispatchEvent(new Event('visibilitychange')); });
     await page.waitForFunction(() => !window.oldPage && document.querySelectorAll('.tabs a').length === 5); await has('1,000 of 2,000');
-    const after = await dump(); assert.equal(after.v, 2); assert.equal(after.data, before.data);
+    const after = await dump(); assert.equal(after.v, 3); assert.equal(after.data, before.data);
     await tab('History'); await has('Yesterday'); await tab('Saved Meals'); await has('Create a meal');
+  });
+}
+
+// The same from version 5, the last one before the barcode scanner, with a saved meal as well.
+async function upgradeFromVersion5(t) {
+  const { page, url, tab, has } = t;
+  const V5 = 'bcf0f3e';
+  try { execSync(`git cat-file -e ${V5}^{commit}`, { cwd: ROOT, stdio: 'ignore' }); } catch { console.log('SKIP upgrade from version 5: that commit is not in this copy'); return; }
+  const old = Object.fromEntries(['index.html', 'sw.js', 'js/app.js', 'js/db.js', 'js/foods.js', 'css/styles.css'].map((f) => [f, execSync(`git show ${V5}:${f}`, { cwd: ROOT })]));
+  await check('updating from version 5 keeps the log, saved meals, targets and colour', async () => {
+    t.edit = (file, body) => old[file] ?? body;
+    await page.goto(url); await page.evaluate(() => navigator.serviceWorker.ready); await page.waitForFunction(() => navigator.serviceWorker.controller);
+    const dump = () => page.evaluate(() => new Promise((ok, no) => { const r = indexedDB.open('calorie-tracker'); r.onerror = no; r.onsuccess = () => { const tx = r.result.transaction(['entries', 'meals', 'settings']); const all = ['entries', 'meals', 'settings'].map((s) => tx.objectStore(s).getAll()); tx.oncomplete = () => { const v = r.result.version; r.result.close(); ok({ v, data: JSON.stringify(all.map((a) => a.result)) }); }; }; }));
+    await tab('Settings'); await page.getByRole('button', { name: 'Violet', exact: true }).click();
+    await t.imp({ ...SAMPLE, format: 2, meals: [{ id: 'm1', name: 'Usual lunch', price: null, items: [{ name: 'Soup', calories: 200, protein: 5, carbs: 30, fat: 4 }], createdAt: 5, updatedAt: 5 }] }); await t.toast('6 added'); await t.addFood({ name: 'Old toast', calories: 80 }); await has('1,000 of 2,000');
+    const before = await dump(); assert.equal(before.v, 2); assert(before.data.includes('Usual lunch') && before.data.includes('violet'));
+    t.edit = (_file, body) => body;
+    await page.evaluate(() => { window.oldPage = true; document.dispatchEvent(new Event('visibilitychange')); });
+    await page.waitForFunction(() => !window.oldPage); await has('1,000 of 2,000'); await tab('Add Food'); await has('Scan a barcode');
+    const after = await dump(); assert.equal(after.v, 3); assert.equal(after.data, before.data);
+    await tab('Saved Meals'); await has('Usual lunch');
   });
 }
 
@@ -625,18 +648,138 @@ async function look(t) {
   });
 }
 
+// A moving picture of a barcode, for the browser's pretend camera.
+function barcodeVideo(digits) {
+  const L = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'];
+  const R = L.map((c) => [...c].map((b) => 1 - b).join('')); const G = R.map((c) => [...c].reverse().join(''));
+  const mix = ['LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG', 'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL'][digits[0]];
+  const bars = `101${[...digits.slice(1, 7)].map((d, i) => (mix[i] === 'L' ? L : G)[d]).join('')}01010${[...digits.slice(7)].map((d) => R[d]).join('')}101`;
+  const [w, hgt] = [640, 480]; const y = Buffer.alloc(w * hgt, 200);
+  for (let row = 140; row < 340; row++) for (let i = 0; i < 95; i++) if (bars[i] === '1') y.fill(20, row * w + 130 + i * 4, row * w + 134 + i * 4);
+  const frame = Buffer.concat([Buffer.from('FRAME\n'), y, Buffer.alloc(w * hgt / 2, 128)]);
+  return Buffer.concat([Buffer.from(`YUV4MPEG2 W${w} H${hgt} F10:1 Ip A1:1 C420mpeg2\n`), frame, frame]);
+}
+
+// Real answers from Open Food Facts, saved in tests/fixtures. No test asks their website anything.
+const ANSWERS = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures/openfoodfacts.json'), 'utf8'));
+const product = (nutrients, more = {}, set = {}) => ({ product: { product_name: 'Test food', serving_quantity: 50, serving_quantity_unit: 'g', serving_size: '50 g', nutrition: { input_sets: [{ per: '100g', per_quantity: 100, per_unit: 'g', preparation: 'as_sold', source: 'packaging', ...set, nutrients: Object.fromEntries(Object.entries(nutrients).map(([k, v]) => [k, typeof v === 'object' ? v : { unit: k === 'energy-kcal' ? 'kcal' : k === 'energy-kj' ? 'kJ' : 'g', value: v }])) }] }, ...more } });
+
+async function labelNumbers({ page, url }) {
+  await page.goto(url);
+  const read = (answer) => page.evaluate(async (a) => { const b = await import('./js/barcode.js'); const f = b.fromOpenFoodFacts(a.product, '1'); return { ...f, ok: b.isComplete(f), portions: b.scannedPortions(f).map((p) => ({ label: p.label, ...Object.fromEntries(b.KEYS.map((k) => [k, p.of[k] == null ? null : Math.round(p.of[k] * p.times * (p.grams ? 100 : 1) * 10) / 10])) })) }; }, answer);
+  const all = { proteins: 10, carbohydrates: 20, fat: 5 }; // 165 calories
+  await check('scanned: kcal is used, and never kJ', async () => {
+    const both = await read(product({ ...all, 'energy-kj': 690, 'energy-kcal': 165 })); assert.equal(both.per100.calories, 165);
+    const onlyKj = await read(product({ ...all, 'energy-kj': 690 })); assert.equal(Math.round(onlyKj.per100.calories), 165); assert.match(onlyKj.notes[0], /only gave kJ/);
+    const wrongBox = await read(product({ ...all, 'energy-kcal': 690 })); assert.equal(wrongBox.per100.calories, null); assert(!wrongBox.ok); assert.match(wrongBox.notes[0], /look like kJ/);
+    const nutella = await read(ANSWERS['3017620422003']); assert.equal(nutella.per100.calories, 539); assert.equal(nutella.name, 'Nutella');
+  });
+  await check('scanned: per serving and per 100 are kept apart', async () => {
+    const nutella = await read(ANSWERS['3017620422003']); assert.deepEqual(nutella.portions.map((p) => [p.label, p.calories, p.carbs]), [['1 serving (15 g)', 80, 8.6], ['Whole package (400 g)', 2156, 230], ['Grams (type the weight)', 539, 57.5]]);
+    const flakes = await read(ANSWERS['0064100108219']); assert.deepEqual([flakes.portions[0].label, flakes.portions[0].calories, flakes.portions[0].carbs], ['1 serving (28 g)', 110, 25]); // only per 100 g was given
+    const peanut = await read(ANSWERS['0068100084245']); assert.deepEqual([peanut.portions[0], peanut.portions[2]].map((p) => [p.label, p.calories, p.fat]), [['1 tbsp (15 g)', 90, 8], ['Grams (type the weight)', 600, 53.3]]); // protein, carbs and fat were only per serving
+    const ketchup = await read(ANSWERS['0057000013165']); assert.deepEqual([ketchup.unit, ketchup.portions[0].calories, ketchup.portions[2].label], ['ml', 20, 'Millilitres (type the amount)']);
+    const coke = await read(ANSWERS['5449000000996']); assert.deepEqual([coke.name, coke.portions[0].label, coke.portions[0].carbs], ['Coca-Cola Original', '1 portion (330 ml)', 36]); // its serving numbers mix up 330 ml and 100 ml
+    const noSize = await read(product({ ...all, 'energy-kcal': 165 }, { serving_quantity: null, serving_size: '' }, { per: 'serving', per_quantity: null })); assert.deepEqual(noSize.portions.map((p) => p.label), ['1 serving']); // no weight: grams can't be offered
+    const poured = await read(product({ ...all, 'energy-kcal': 165 }, {}, { per: '100ml', per_unit: 'ml' })); assert.deepEqual(poured.portions.map((p) => p.label), ['Millilitres (type the amount)']); // 50 g is not 50 ml
+  });
+  await check('scanned: guesses and impossible numbers are never used', async () => {
+    const guessed = structuredClone(ANSWERS['0057000013165']); guessed.product.nutrition.input_sets = guessed.product.nutrition.input_sets.filter((s) => s.source === 'estimate'); assert(guessed.product.nutrition.aggregated_set.nutrients);
+    const none = await read(guessed); assert(!none.ok); assert.equal(none.per100, null); assert.equal(none.serving, null);
+    const about = await read(product({ ...all, 'energy-kcal': { unit: 'kcal', value: 165, modifier: '~' } })); assert.equal(about.per100.calories, null);
+    const gap = await read(product({ proteins: 10, fat: 5, 'energy-kcal': 165 })); assert.equal(gap.per100.carbs, null); assert(!gap.ok);
+    const silly = await read(product({ ...all, proteins: 300, 'energy-kcal': 165 })); assert.equal(silly.per100.protein, null);
+    const zero = await read(product({ proteins: 0, carbohydrates: 0, fat: 0, 'energy-kcal': 0 })); assert(zero.ok); // water has all its numbers
+  });
+  await check('scanned: barcode numbers are checked', async () => {
+    const codes = (list) => page.evaluate(async (l) => { const b = await import('./js/barcode.js'); return l.map((c) => b.typedCode(c)); }, list);
+    assert.deepEqual(await codes(['034000470693', '3 017620 422003', '01234565', '96385074', '3017620422004', '123', 'hello', '00000000']), ['0034000470693', '3017620422003', '0012345000065', '96385074', null, null, null, null]);
+  });
+}
+
+async function scanning(t) {
+  const { page, context, url, h1, has, toast, tab, shot } = t;
+  const asked = []; let mode = 'answer';
+  await context.route('https://world.openfoodfacts.org/**', (r) => {
+    const code = r.request().url().match(/product\/(\d+)/)[1]; asked.push(code);
+    if (mode === 'down') return r.fulfill({ status: 503, body: '' });
+    if (code === '9999999999994') { const a = structuredClone(ANSWERS['0068100084245']); for (const s of a.product.nutrition.input_sets) delete s.nutrients.carbohydrates; return r.fulfill({ json: a, headers: { 'access-control-allow-origin': '*' } }); }
+    return r.fulfill({ json: ANSWERS[code] ?? { status: 'failure', result: { id: 'product_not_found' } }, headers: { 'access-control-allow-origin': '*' } }); // the real one says 404 too
+  });
+  const byNumber = async (n) => { await tab('Add Food'); await page.locator('[name=name]').fill(''); await page.getByText('Scan a barcode').click(); await page.locator('[name=code]').fill(n); await page.getByText('Look up this number').click(); };
+  const cameraOn = () => page.evaluate(() => { const v = document.querySelector('video'); return Boolean(v?.srcObject?.getTracks().some((k) => k.readyState === 'live')); });
+  await t.seed();
+  await check('the camera reads a barcode and shows the food', async () => {
+    await tab('Add Food'); await shot('50-add-scan'); await page.evaluate(() => { const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); navigator.mediaDevices.getUserMedia = async (c) => (window.cam = await real(c)); });
+    await page.getByText('Scan a barcode').click(); await h1('Nutella'); await has('80'); await page.locator('.published', { hasText: '1 serving (15 g)' }).waitFor(); await shot('51-scanned'); await t.noCuts('Scanned food');
+    assert.equal(await page.evaluate(() => window.cam.getTracks()[0].readyState), 'ended'); assert.deepEqual(asked, ['3017620422003']);
+  });
+  await check('the amount can be changed before saving', async () => {
+    const big = page.locator('.big'); const count = page.locator('[name=count]');
+    await count.fill('2'); assert.equal(await big.innerText(), '160');
+    await page.locator('select').selectOption({ label: 'Grams (type the weight)' }); assert.equal(await count.inputValue(), '100'); assert.equal(await big.innerText(), '539');
+    await count.fill('20'); assert.equal(await big.innerText(), '108'); await page.locator('form button[type=submit]').click(); await toast('Added Nutella'); await h1('Today'); await has('1,028 of 2,000'); await has('20 g');
+    await page.locator('.list').getByText('Nutella').click(); await has('Source: Open Food Facts (barcode 3017620422003)');
+  });
+  await check('a scanned food works offline, and turns up in the search', async () => {
+    await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await h1('Edit Food'); await context.setOffline(true); t.server.closeAllConnections(); const before = asked.length;
+    await page.goto(url + '#today'); await tab('Add Food'); await page.getByText('Scan a barcode').click(); await h1('Nutella'); assert.equal(asked.length, before);
+    await tab('Add Food'); await page.locator('[name=name]').fill('nutel'); await page.locator('.results li', { hasText: 'Scanned by you' }).click(); await h1('Nutella');
+    await byNumber('068100084245'); await h1('Label Numbers'); await has('can’t reach Open Food Facts'); await context.setOffline(false);
+    await page.getByText('Look it up again').click(); await h1('Kraft Smooth Peanut Butter'); await page.locator('.published', { hasText: '1 tbsp (15 g)' }).waitFor();
+  });
+  await check('a barcode that isn’t found can be typed in, and is remembered', async () => {
+    await byNumber('0055000198593'); await has('That isn’t a full barcode number'); await page.locator('[name=code]').fill('0055000198592'); await page.getByText('Look up this number').click();
+    await h1('Label Numbers'); await has('doesn’t have this barcode yet'); await shot('52-label'); await t.noCuts('Label');
+    await page.locator('main [type=submit]').click(); await has('Enter a name');
+    for (const [k, v] of Object.entries({ name: 'Corner store soup', amount: 250, calories: 120, protein: 4, carbs: 18 })) await page.locator(`[name=${k}]`).fill(String(v));
+    await page.locator('[name=unit]').selectOption('ml'); await page.getByText('Save and choose amount').click(); await h1('Corner store soup'); await has('fat not given'); assert.equal(await page.locator('.big').innerText(), '120');
+    await page.locator('select').selectOption({ label: 'Millilitres (type the amount)' }); assert.equal(await page.locator('.big').innerText(), '48'); assert.equal(await page.locator('.trio div').last().innerText(), 'Fat\n–');
+    await page.locator('form button[type=submit]').click(); await toast('Added'); await byNumber('0055000198592'); await h1('Corner store soup');
+  });
+  await check('missing numbers are asked for by name', async () => {
+    await byNumber('9999999999994'); await h1('Label Numbers'); await has('but not its carbs'); assert.equal(await page.locator('[name=calories]').inputValue(), '90'); assert.equal(await page.locator('[name=amount]').inputValue(), '15'); await shot('53-missing');
+    await page.locator('[name=carbs]').fill('3'); await page.getByText('Save and choose amount').click(); await h1('Kraft Smooth Peanut Butter'); await has('with numbers typed in by you'); await page.locator('.published', { hasText: '1 tbsp (15 g)' }).waitFor();
+    await page.getByText('Change the label numbers').click(); await h1('Label Numbers'); await page.locator('.back').click(); await h1('Kraft Smooth Peanut Butter'); await page.locator('.back').click(); await h1('Add Food');
+  });
+  await check('says so when Open Food Facts isn’t answering', async () => {
+    mode = 'down'; t.allow(/503/); await byNumber('5449000000996'); await has('isn’t answering right now'); await page.locator('[name=name]').fill('Cola'); await page.getByText('Look it up again').click(); await toast('Still can’t reach'); assert.equal(await page.locator('[name=name]').inputValue(), 'Cola'); mode = 'answer';
+    await page.getByText('Look it up again').click(); await h1('Coca-Cola Original'); await page.locator('option', { hasText: '1 portion (330 ml)' }).waitFor({ state: 'attached' });
+  });
+  await check('a scanned food can go in a meal', async () => {
+    await tab('Saved Meals'); await page.getByText('Create a meal').click(); await page.getByText('Add a food', { exact: true }).click(); await h1('Add to Meal'); await page.getByText('Scan a barcode').click(); await h1('Nutella'); await page.getByText('Add to meal').click(); await h1('Create a Meal'); await has('Nutella');
+  });
+  await check('leaving the scanner turns the camera off', async () => {
+    await tab('Add Food'); await page.evaluate(() => { const real = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices); navigator.mediaDevices.getUserMedia = async (c) => { await new Promise((r) => setTimeout(r, 300)); return (window.cam = await real(c)); }; });
+    await page.getByText('Scan a barcode').click(); await h1('Scan a Barcode'); await page.locator('.back').click(); await h1('Add Food'); await page.waitForFunction(() => window.cam?.getTracks()[0].readyState === 'ended'); assert.equal(await cameraOn(), false);
+  });
+  await check('explains what to do when the camera is not allowed', async () => {
+    await page.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('no', 'NotAllowedError'); }; });
+    await page.getByText('Scan a barcode').click(); await has('The camera is turned off for this app'); await t.noCuts('No camera'); await shot('54-no-camera');
+  });
+  await check('scanned foods are in backups, and Open Food Facts is credited', async () => {
+    await tab('Settings'); assert.equal(await page.getByRole('link', { name: 'Open Food Facts' }).getAttribute('href'), 'https://world.openfoodfacts.org'); await has('Open Database License');
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
+    assert.equal(data.format, 3); assert.equal(data.scanned.length, 5); assert.equal(data.entries.length, 7);
+    await page.evaluate(() => new Promise((r) => { const q = indexedDB.open('calorie-tracker'); q.onsuccess = () => { const tx = q.result.transaction('scanned', 'readwrite'); tx.objectStore('scanned').clear(); tx.oncomplete = () => { q.result.close(); r(); }; }; }));
+    await t.imp({ ...data, scanned: [...data.scanned, { id: 'x', name: 'Bad' }] }); await toast('5 added, 0 updated, 1 unreadable'); await byNumber('0055000198592'); await h1('Corner store soup');
+  });
+}
+
 async function iphone({ page, url, has }) {
   await check('iPhone browser shows the Home Screen note', async () => { await page.goto(url); await has('Add this to your Home Screen'); });
 }
 
 (async () => {
   const browser = await chromium.launch();
+  const films = fs.mkdtempSync(path.join(os.tmpdir(), 'barcode-')); fs.writeFileSync(path.join(films, 'nutella.y4m'), barcodeVideo('3017620422003'));
+  const withCamera = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${path.join(films, 'nutella.y4m')}`] });
   await Promise.all([
     files().catch(() => {}),
     part(browser, logging), part(browser, backups), part(browser, offlineAndUpdates), part(browser, install),
-    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, menus), part(browser, look),
+    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, upgradeFromVersion5), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, menus), part(browser, look), part(browser, labelNumbers), part(withCamera, scanning),
     part(browser, iphone, 'iPhone 13'),
   ]);
-  await browser.close();
+  await browser.close(); await withCamera.close(); fs.rmSync(films, { recursive: true });
   console.log(process.exitCode ? 'SOME CHECKS FAILED' : 'ALL CHECKS PASSED');
 })();

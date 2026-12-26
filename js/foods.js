@@ -1,5 +1,7 @@
 // The built-in food list. data/foods.json is made by tools/build_foods.py and data/menus.json by tools/build_menus.py, from the official files;
 // its numbers are never edited by hand.
+import { scannedPortions } from './barcode.js';
+
 let loading;
 export function loadFoods() {
   loading ??= Promise.all(['data/foods.json', 'data/menus.json'].map((file) => fetch(file)
@@ -9,7 +11,7 @@ export function loadFoods() {
   return loading;
 }
 
-const plain = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f®]/g, '').replace(/[.'’]/g, '').replace(/yogourt/g, 'yogurt').replace(/[^a-z0-9%]+/g, ' ').trim();
+export const plain = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f®]/g, '').replace(/[.'’]/g, '').replace(/yogourt/g, 'yogurt').replace(/[^a-z0-9%]+/g, ' ').trim();
 const mainWords = (name) => plain(name.split(' (')[0]).split(' ').length; // how many words come before the brackets
 const tidy = (n) => Math.round(n * 10) / 10;
 // 0 = "1 slice", 1 = "125 ml mashed", 2 = plain "125 ml" or "75 g"
@@ -48,8 +50,18 @@ function unpack(data, menus) {
   return { all, byId: new Map(all.map((f) => [f.id, f])), byKey: new Map(subway.map((f) => [f.key, f])) };
 }
 
+// A food remembered from its barcode, in the same shape as the built-in ones.
+export function scannedFood(food) {
+  const [per, numbers] = food.per100 ? [`100 ${food.unit}`, food.per100] : ['serving', food.serving];
+  return {
+    ...food, ...numbers, id: `barcode-${food.id}`, code: food.id, from: 'scanned', per, group: 'Scanned food',
+    find: plain(food.name).split(' '), main: mainWords(food.name), extra: ['scanned', 'barcode', food.id],
+  };
+}
+
 // Portions to choose from. times = how many of the published amount it is.
 export function portionsOf(food) {
+  if (food.from === 'scanned') return scannedPortions(food);
   if (food.from === 'subway') {
     const g = food.grams;
     if (food.kind === 1) return [{ label: `6 inch (${g} g)`, times: 1 }, { label: `Footlong (${g * 2} g)`, times: 2 }];
@@ -68,13 +80,12 @@ export function portionsOf(food) {
 
 export function amountOf(food, portion, count) {
   const times = portion.times * count;
-  return {
-    calories: Math.round(food.calories * times),
-    protein: tidy(food.protein * times), carbs: tidy(food.carbs * times), fat: tidy(food.fat * times),
-  };
+  const from = portion.of ?? food;
+  const part = (k) => (from[k] == null ? null : tidy(from[k] * times)); // a number the label doesn't give stays unknown, never 0
+  return { calories: Math.round(from.calories * times), protein: part('protein'), carbs: part('carbs'), fat: part('fat') };
 }
 export const portionText = (portion, count) =>
-  portion.grams ? `${count} g` : count === 1 ? portion.label : `${count} × ${portion.label}`;
+  portion.grams ? `${count} ${portion.unit ?? 'g'}` : count === 1 ? portion.label : `${count} × ${portion.label}`;
 
 // "eggs" should also find "egg", and "tomatoes" find "tomato".
 const forms = (word) => (word.length < 4 || !word.endsWith('s') ? [word]
