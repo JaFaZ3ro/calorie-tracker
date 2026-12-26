@@ -68,6 +68,7 @@ export function portionsOf(food) {
     if (food.kind === 2) return [{ label: `Amount on a 6 inch (${g} g)`, times: 1 }, { label: `Amount on a footlong (${g * 2} g)`, times: 2 }];
     return [{ label: `1 serving (${g} g)`, times: 1 }];
   }
+  if (food.from === 'menu' && food.grams == null) return food.portionList.map(([label, times]) => ({ label, times })); // Tim Hortons gives no weights
   if (food.from === 'menu') return food.portionList.map(([label, times]) => ({ label: `${label}${/\)$/.test(label) ? ',' : ''} ${/\)$/.test(label) ? '' : '('}${Math.round(food.grams * times)} g${/\)$/.test(label) ? '' : ')'}`, times }));
   // start is [measure], ['g', grams] or ['ml', ml, the measure that says what a millilitre weighs], from tools/food_portions.py.
   const [kind, much, weighed] = food.start;

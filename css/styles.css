@@ -334,7 +334,8 @@ section a { color: var(--link); font-weight: 600; }
 #leaveout { scroll-margin-top: 1rem; }
 #leaveout .filter:first-child { padding-top: .75rem; }
 .never { display: grid; gap: .875rem; }
-.addword { display: flex; align-items: flex-end; gap: .625rem; }
+.addword { display: flex; flex-wrap: wrap; align-items: flex-end; gap: .625rem; }
+.addword .error { order: 1; flex-basis: 100%; } /* under the box, not squeezed in beside it */
 .addword label { flex: 1; }
 .addword .btn { flex: none; width: auto; min-height: 2.875rem; }
 .words li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; border-bottom: 1px solid var(--line); }

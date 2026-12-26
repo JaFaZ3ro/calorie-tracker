@@ -190,7 +190,7 @@ function foodName(name) {
 }
 
 const PAGE = 6;
-const look = { open: '', text: '', shown: PAGE, scroll: 0, keep: false }; // so going back returns to the same search
+const look = { text: '', shown: PAGE, scroll: 0, keep: false }; // so going back returns to the same search
 
 // Add Food and Edit Food. "where" is a date when logging, or the word meal when choosing foods for a saved meal.
 async function foodScreen(entry, where) {
@@ -199,7 +199,7 @@ async function foodScreen(entry, where) {
   const past = entry ? [] : recentFoods(await db.allEntries());
   const scanned = entry ? [] : (await db.allScanned()).map(scannedFood);
   const back = (day) => { location.hash = day === dayKey() ? '#today' : `#day/${day}`; };
-  if (!entry && !look.keep) Object.assign(look, { text: look.open, open: '', shown: PAGE, scroll: 0 });
+  if (!entry && !look.keep) Object.assign(look, { text: '', shown: PAGE, scroll: 0 });
   look.keep = false;
 
   const save = guard(async (event) => {
@@ -285,14 +285,14 @@ async function foodScreen(entry, where) {
     const small = typed.toLowerCase();
     const eaten = past.filter((p) => p.name.toLowerCase().includes(small) && p.name.toLowerCase() !== small).slice(0, typed ? 3 : 5);
     const found = typed.length > 1 ? searchFoods([...scanned, ...(foods?.all ?? [])], typed) : [];
-    const places = typed.length > 1 ? shops.filter((s) => plain(typed) && (plain(s.name).startsWith(plain(typed)) || plain(typed).startsWith(plain(s.name)))) : [];
+    const places = typed.length > 1 ? [...shops, ...MENU_ONLY].filter((s) => plain(typed) && (plain(s.name).startsWith(plain(typed)) || plain(typed).startsWith(plain(s.name)))) : [];
     const none = typed.length > 1 && foods && !found.length && !places.length;
     const left = found.length - look.shown;
     results.replaceChildren(...[
       typed.length < 2 && scanButton(where),
       eaten.length > 0 && h('div', { class: 'past' }, h('small', { class: 'soft' }, 'Eaten before'),
         eaten.map((p) => h('button', { type: 'button', onclick: () => pick(p) }, h('span', { class: 'name' }, p.name), h('span', { class: 'cal' }, whole(p.calories))))),
-      ...places.map((s) => h('a', { class: 'btn', href: orderFrom(s, where) }, `Build a ${s.name} order`)),
+      ...places.map((s) => h('a', { class: 'btn', href: orderFrom(s, where) }, s.menuOnly ? `See the ${s.name} menu` : `Build a ${s.name} order`)),
       found.length > 0 && h('ul', { class: 'list days', 'aria-label': 'Foods found' }, found.slice(0, look.shown).map((f) => h('li', {}, h('a', { href: `#food/${f.id}/${where}` },
         h('span', {}, foodName(f.name), h('div', { class: 'detail' }, f.from === 'scanned' ? 'Scanned by you' : f.from === 'subway' ? `Subway Canada: ${f.group}` : f.place ? `${f.place} Canada: ${f.group}` : 'Health Canada')),
         h('span', { class: 'cal' }, whole(f.calories), h('small', {}, `per ${f.kind === 2 ? '6 inch' : f.per.split(' (')[0]}`)))))),
@@ -1215,19 +1215,24 @@ async function mealScreen() {
 }
 
 const SUBWAY = { id: 'new', name: 'Subway', what: 'Subs, wraps and salads' }; // it has its own builder
+// Restaurants that only publish finished items, so there is nothing to build.
+const MENU_ONLY = [['jjbean', 'Baking, donuts, sandwiches and wraps'], ['tims', 'Breakfast, sandwiches, wraps, soups, donuts and drinks']]
+  .map(([id, what]) => ({ id, what, name: PLACES.find(([k]) => k === id)[1], menuOnly: true }));
 // Where an order starts: the restaurant's menu, or straight in the builder if it doesn't say what goes in its menu items.
-const orderFrom = (r, where) => (r === SUBWAY || r.menu.length ? `#start/${r === SUBWAY ? 'subway' : r.id}/${where}` : `#build/${r.id}/${where}`);
+const orderFrom = (r, where) => (r === SUBWAY || r.menuOnly || r.menu.length ? `#start/${r === SUBWAY ? 'subway' : r.id}/${where}` : `#build/${r.id}/${where}`);
 
 // From scratch, or from a menu item that comes with its ingredients filled in. Things that can't be changed, like fries, are here too.
 async function startScreen(id, where) {
   const [shops, { all }] = await Promise.all([loadShops(), loadFoods()]);
-  const shop = id === 'subway' ? SUBWAY : shops.find((s) => s.id === id);
+  const shop = id === 'subway' ? SUBWAY : [...shops, ...MENU_ONLY].find((s) => s.id === id);
   if (!shop) return restaurantsScreen(where);
   const groups = new Map();
   const put = (group, name, detail, href) => groups.set(group, [...(groups.get(group) ?? []), h('li', {}, h('a', { href },
     h('span', {}, h('span', { class: 'name' }, name), h('div', { class: 'detail' }, detail)), h('span', { class: 'go', 'aria-hidden': 'true' })))]);
   if (shop === SUBWAY) {
     for (const f of all.filter(sizeOfMenu)) put(f.group.replace(/^Limited time or regional salad$/, 'Salad'), f.name, `${whole(f.calories)} calories${f.kind === 1 ? ' for a 6 inch' : ''}${f.recipe.length ? '' : '. You can only add extras'}`, `#build/${f.id}/${where}`);
+  } else if (shop.menuOnly) {
+    for (const f of all) if (f.place === shop.name) put(f.group, f.name, `${whole(f.calories)} calories for ${f.per}`, `#food/${f.id}/${where}`);
   } else {
     const fixed = new Set(shop.groups.filter(([g, one]) => one && g !== 'Sauce').map(([g]) => g)); // crust, cheese and tortilla go without saying
     shop.menu.forEach((m, i) => {
@@ -1240,24 +1245,22 @@ async function startScreen(id, where) {
   const opened = new Set();
   return [
     h('div', { class: 'head' }, h('h1', { tabindex: -1 }, shop.name), h('p', { class: 'soft' }, shop.what)),
-    h('a', { class: 'btn main', href: `#build/${shop.id}/${where}` }, 'Start from scratch'),
-    h('h2', { class: 'month' }, 'Or start from a menu item'),
-    h('p', { class: 'soft plainweight' }, 'It comes with its ingredients filled in. Change what you like before you save it.'),
+    ...(shop.menuOnly ? [h('p', { class: 'soft plainweight' }, 'Tap a section to see what’s in it. These come as they are, so there are no ingredients to change.')] : [
+      h('a', { class: 'btn main', href: `#build/${shop.id}/${where}` }, 'Start from scratch'),
+      h('h2', { class: 'month' }, 'Or start from a menu item'),
+      h('p', { class: 'soft plainweight' }, 'It comes with its ingredients filled in. Change what you like before you save it.')]),
     groups.size === 1 ? h('ul', { class: 'list days' }, [...groups.values()][0])
       : h('div', { class: 'groups menu' }, [...groups].map(([group, rows]) => groupBox(opened, group, group, `${rows.length} to choose from`, rows))),
   ];
 }
 
 async function restaurantsScreen(where = 'meal') {
-  const [shops, list] = await Promise.all([loadShops(), loadFoods()]);
-  const places = [...new Set(list.all.map((f) => f.place).filter((name) => name && !shops.some((s) => s.name === name)))]; // nothing to build there
-  const line = (name, what, href, onclick) => h('li', {}, h('a', { href, onclick },
+  const shops = await loadShops();
+  const line = (name, what, href) => h('li', {}, h('a', { href },
     h('span', {}, h('span', { class: 'name' }, name), h('div', { class: 'detail' }, what)), h('span', { class: 'go', 'aria-hidden': 'true' })));
   return [
     h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Pick a Restaurant'), h('p', { class: 'soft' }, 'Then choose what goes in your order.')),
-    h('ul', { class: 'list days' }, [SUBWAY, ...shops].map((r) => line(r.name, r.what, orderFrom(r, where))),
-      places.map((place) => line(place, `${[...new Set(list.all.filter((f) => f.place === place && f.group !== 'Sauce').map((f) => f.group.toLowerCase()))].join(', ')}: pick from the menu`.replace(/^./, (c) => c.toUpperCase()),
-        `#add/${where}`, () => { look.open = place; }))), // opens the search with its name typed in
+    h('ul', { class: 'list days' }, [SUBWAY, ...shops, ...MENU_ONLY].map((r) => line(r.name, r.what, orderFrom(r, where)))),
   ];
 }
 
