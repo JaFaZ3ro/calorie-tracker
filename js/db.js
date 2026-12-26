@@ -1,13 +1,14 @@
 // Everything the app remembers lives in this one IndexedDB database on the phone.
 // Never rename DB_NAME, and only ever ADD to upgrade(): changing either can lose saved food.
 const DB_NAME = 'calorie-tracker';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 function upgrade(db, oldVersion) {
   if (oldVersion < 1) {
     db.createObjectStore('entries', { keyPath: 'id' }).createIndex('date', 'date');
     db.createObjectStore('settings', { keyPath: 'key' });
   }
+  if (oldVersion < 2) db.createObjectStore('meals', { keyPath: 'id' });
 }
 
 let opening;
@@ -53,22 +54,29 @@ export const entriesOn = async (date) =>
 export const putEntry = (entry) => run('entries', 'readwrite', (tx) => { tx.objectStore('entries').put(entry); });
 export const deleteEntry = (id) => run('entries', 'readwrite', (tx) => { tx.objectStore('entries').delete(id); });
 
+export const getMeal = (id) => run('meals', 'readonly', (tx) => tx.objectStore('meals').get(id));
+export const allMeals = async () => inOrder(await run('meals', 'readonly', (tx) => tx.objectStore('meals').getAll()));
+export const putMeal = (meal) => run('meals', 'readwrite', (tx) => { tx.objectStore('meals').put(meal); });
+export const deleteMeal = (id) => run('meals', 'readwrite', (tx) => { tx.objectStore('meals').delete(id); });
+
 export const getSetting = async (key) => (await run('settings', 'readonly', (tx) => tx.objectStore('settings').get(key)))?.value;
 export const putSetting = (key, value) => run('settings', 'readwrite', (tx) => { tx.objectStore('settings').put({ key, value }); });
 
 // Adds a backup to what is already here. Nothing is removed; if both have the same item, the newest one wins.
-export async function mergeBackup(entries, targets) {
+export async function mergeBackup(entries, meals, targets) {
   const count = { added: 0, updated: 0 };
-  await run(['entries', 'settings'], 'readwrite', (tx) => {
-    const store = tx.objectStore('entries');
-    for (const entry of entries) {
-      const req = store.get(entry.id);
-      req.onsuccess = () => {
-        if (!req.result) count.added++;
-        else if (entry.updatedAt > req.result.updatedAt) count.updated++;
-        else return;
-        store.put(entry);
-      };
+  await run(['entries', 'meals', 'settings'], 'readwrite', (tx) => {
+    for (const [name, items] of [['entries', entries], ['meals', meals]]) {
+      const store = tx.objectStore(name);
+      for (const item of items) {
+        const req = store.get(item.id);
+        req.onsuccess = () => {
+          if (!req.result) count.added++;
+          else if (item.updatedAt > req.result.updatedAt) count.updated++;
+          else return;
+          store.put(item);
+        };
+      }
     }
     if (targets) {
       const settings = tx.objectStore('settings');

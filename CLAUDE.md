@@ -3,9 +3,10 @@
 A personal calorie tracker, used from a phone's Home Screen. The owner does not code: explain things in plain words, and say what they will see or need to tap.
 
 ## What it does
-- Four screens: Today, Add Food, History, Settings.
+- Five tabs: Today, Add Food, Saved Meals, History, Settings. Add Food leads to a built-in Food List that works offline.
 - Tracks calories, protein, carbs, fat and an optional price. The owner sets their own daily targets.
 - Foods can be added, edited and deleted. Export Backup and Import Backup are in Settings.
+- Saved Meals hold a regular order with its price and log it in one tap. Their filter means all of: over 50 g carbs, over 30 g protein, under 20 g fat, under $15. Exactly 50, 30, 20 or $15 does not count, and a meal with a missing number is listed as "can't check", never guessed.
 - No accounts, no server, no tracking, nothing sent anywhere.
 
 ## Hard rules
@@ -13,11 +14,19 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - GitHub Pages serves the root of `main` at `/calorie-tracker/`. Use relative links only (`css/styles.css`, never `/css/styles.css`). Keep `.nojekyll`.
 - **Raise `VERSION` in `sw.js` by 1 with every change to the app**, or phones will not get it. List any new app file in `FILES` there too.
 - **Never lose saved food.** It lives in IndexedDB (`js/db.js`), database `calorie-tracker`. Do not rename the database or its stores. To change its shape, raise `DB_VERSION` and add a new step to `upgrade()`; never edit or remove an old step, and never clear data.
-- Old backups must always import. If the backup format changes, raise `format` and keep reading older ones. Import merges, newest item wins, and removes nothing.
+- Old backups must always import. If the backup format changes, raise `format` and keep reading older ones (now format 2, which added saved meals and sources). Import merges, newest item wins, and removes nothing.
 - Other sites share this `github.io` address, so only touch caches starting with `calorie-tracker-v`, and never clear all storage.
 - An update must not reload the page while something typed is unsaved (`dirty` in `js/app.js`).
 - Put text on the page with the `h()` helper, never `innerHTML`.
 - The repository is public: never commit a backup file or personal details.
+
+## Food list rules
+- **Never make up, estimate or hand-edit nutrition numbers.** `data/foods.json` comes only from `tools/build_foods.py`, which copies the official files and stops if anything looks wrong. If a download fails, stop and tell the owner.
+- Everyday foods: Canadian Nutrient File 2026, Health Canada (open.canada.ca dataset `1b6139bd-ed7e-4043-bc28-ff00e10f3109`, the "All Resource Data" zip). Values are per 100 g. Only measure type 6 is a portion; type 3 is waste and type 9 is cooking yield.
+- Subway: the newest "CAN_Nutrition_ENG" PDF linked from subway.com/en-ca/menunutrition/nutrition (now `CAN_Nutrition_ENG_9-16-26.pdf`, headed October 2026). Subs are for 6 inch; a footlong is exactly double, as the PDF says.
+- Always show the source on foods, on logged entries and on meal items. If the owner changes the numbers, the source says so.
+- After rebuilding the list, show the owner 10 random foods beside the original numbers. Update the source names in `js/foods.js` and Settings.
+- Logged food and saved meals keep their own copy of the numbers, so a new list never changes the past.
 
 ## Look and feel
 - Big buttons (at least 44px, main ones 60px), text at least 16px, plain sentence-case wording.
@@ -26,8 +35,8 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 
 ## Testing
 - Run `node tests/test.cjs` before every commit (needs Playwright with Chromium). Add a folder name to save screenshots: `node tests/test.cjs /tmp/shots`. Look at them after visual changes.
-- It runs at phone size under `/calorie-tracker/` and covers offline use, updates and backups. Keep its parts independent so they run side by side.
+- It runs at phone size under `/calorie-tracker/` and covers offline use, updates, backups, the food list, saved meals, and updating from version 1 with food already logged. Keep its parts independent so they run side by side.
 - It uses Chromium only. iPhone behaviour (share sheet for export, Home Screen install) has to be checked on a real phone.
 
 ## Files
-- `index.html` page frame and tabs; `js/app.js` screens; `js/db.js` saved data; `sw.js` offline and updates; `manifest.webmanifest` and `icons/` install details.
+- `index.html` page frame and tabs; `js/app.js` screens; `js/foods.js` food list search and portions; `js/db.js` saved data; `data/foods.json` the food list; `sw.js` offline and updates; `manifest.webmanifest` and `icons/` install details.
