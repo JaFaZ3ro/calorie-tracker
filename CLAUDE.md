@@ -10,7 +10,7 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - Add Food and Saved Meals have "Create a meal". In there: "Build from a restaurant" (`#restaurants`) or "Add a food", then add it to the day or save it for next time.
 - In Add Food, search comes first; the boxes for typing numbers are tucked behind "Enter the numbers yourself".
 - Settings has six colour choices, kept on the phone (setting `theme`), not in backups.
-- Every screen above the five main ones has a back arrow at the top left (`up` in `draw()`). It warns before losing typed changes.
+- Every screen above the five main ones has a back arrow at the top left (`up` in `draw()`). It goes back at once and never asks, even with unsaved changes: the owner wants it that way.
 - No accounts, no server, no tracking, nothing sent anywhere.
 
 ## Hard rules
@@ -47,6 +47,7 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - The signature is the coloured top (`.head`) on every screen: on Today it holds what is left, a bar for the day's calories and three thinner meters, on Add Food the search box. Everything under it stays plain: thin lines, no cards.
 - Each colour choice is two colours at the top of `css/styles.css` (`-top` for the top, `-pop` for main buttons and meters); the rest is mixed from them, for light and dark. Names are in `THEMES` in `js/app.js`. The tests check that text is readable in all of them. Not blue with yellow: the owner said it looks like IKEA.
 - The same calorie bar (`dayBar`) is on every day in History. It fills at the target; anything over is split off in another colour.
+- In the order builders only one section is open at a time; opening one closes the others, and its heading stays where it was tapped.
 - The total and the main button of an order stay at the bottom of the screen (`.dock`).
 - Plain sentence-case wording. The font is Schibsted Grotesk, stored in `fonts/`.
 

@@ -81,6 +81,7 @@ ul { list-style: none; }
   box-shadow: 0 0 0 100vmax var(--top); clip-path: inset(0 -100vmax);
 }
 .head :focus-visible { outline-color: var(--on-top); }
+.head h1:focus-visible { outline: none; } /* focused on each new screen so screen readers say it; never drawn */
 .head .soft { color: var(--on-top-soft); font-size: .875rem; }
 .head > p { flex: 0 0 100%; }
 .back ~ p { padding-left: 2.25rem; } /* lines up with the title */

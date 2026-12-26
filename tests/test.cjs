@@ -487,17 +487,24 @@ async function backAndMeals(t) {
     const box = await page.locator('.back').boundingBox(); assert(box.x < 40 && box.y < 40 && box.width >= 44 && box.height >= 44);
     await back(); await h1('Add Food'); assert.equal(await page.locator('[name=name]').inputValue(), 'banana');
   });
-  await check('back warns before losing changes', async () => {
+  await check('no box is drawn around the title', async () => { // browsers draw one when moving by keyboard, and iPhones at other times too
+    await tab('Settings');
+    for (const name of Object.keys(TABS)) { await page.locator(`.tabs [data-tab=${TABS[name]}]`).focus(); await page.keyboard.press('Enter'); await h1(name); await page.waitForFunction(() => document.activeElement?.tagName === 'H1'); assert.equal(await page.locator('h1').evaluate((el) => getComputedStyle(el).outlineStyle), 'none', name); }
+  });
+  await check('back goes at once, without asking or saving', async () => {
     await tab('Today'); await page.locator('.list').getByText('Chicken wrap').click(); await h1('Edit Food'); await page.locator('[name=calories]').fill('1');
-    await back(); await toast('This isn’t saved yet'); await h1('Edit Food'); await page.getByText('Leave anyway').click(); await h1('Today'); await has('920 of 2,000');
+    await back(); await h1('Today'); await has('920 of 2,000'); assert(await page.locator('#toast').isHidden());
   });
   await check('creates a meal from Add Food with a restaurant order, and logs it', async () => {
     await tab('Add Food'); assert.equal(await page.getByText('Build your own Subway').count(), 0); await press('Create a meal'); await h1('Create a Meal');
     await back(); await h1('Add Food'); await press('Create a meal'); // nothing was in it, so nothing is unfinished
     await link('Build from a restaurant'); await h1('Pick a Restaurant'); await shot('23-restaurants'); await back(); await h1('Create a Meal');
     await link('Build from a restaurant'); await page.locator('.list').getByText('Subway').click(); await h1('Build Your Subway');
+    const open = () => page.locator('.groups details[open] summary b').allInnerTexts(); const sauces = page.locator('summary', { hasText: 'Sauces' });
+    await page.locator('summary', { hasText: 'Veggies' }).click(); await sauces.scrollIntoViewIfNeeded(); const y = (await sauces.boundingBox()).y; await sauces.click(); assert.deepEqual(await open(), ['Sauces']);
+    assert(Math.abs((await sauces.boundingBox()).y - y) < 2, 'the heading moved'); await sauces.click(); assert.deepEqual(await open(), []);
     await page.locator('summary', { hasText: 'Meat and protein' }).click(); await page.locator('.part').filter({ hasText: 'Turkey Breast' }).click();
-    await back(); await toast('This isn’t saved yet'); await press('Add to meal'); await h1('Create a Meal'); assert(await page.locator('#toast').isHidden()); // the warning is over
+    await press('Add to meal'); await h1('Create a Meal');
     await link('Add a food'); await h1('Add to Meal'); await page.locator('[name=name]').fill('Cola'); await t.byHand(); await page.locator('[name=calories]').fill('140'); await press('Add to meal');
     await h1('Create a Meal'); await noSideways(); await shot('24-create-meal');
     await back(); await h1('Add Food'); await press('Finish your meal'); await h1('Create a Meal'); assert.equal(await page.locator('.items li').count(), 2); // back keeps it
@@ -528,7 +535,7 @@ async function otherRestaurants(t) {
   });
   await check('barBURRITO: its own size rules, shared beans, and flagged numbers', async () => {
     await start('barBURRITO', 'Build Your barBURRITO'); await press('Regular burrito'); await open('Protein'); await part('Mild chicken');
-    await open('Beans, rice and cheese'); await part('Black beans'); await sum('681 calories'); await part('Pinto beans'); await sum('681 calories'); await has('This number looks wrong');
+    await open('Beans, rice and cheese'); await part('Black beans'); await sum('681 calories'); await part('Pinto beans'); await sum('681 calories'); await open('Protein'); await page.locator('details[open]').getByText('This number looks wrong').first().waitFor();
     await press('Large burrito'); await sum('934 calories'); await shot('26-barburrito');
     await start('barBURRITO', 'Build Your barBURRITO'); await press('3 tacos'); await open('Tortilla'); await part('Hard shell'); await open('Protein'); await part('Fish'); await open('Beans, rice and cheese'); await part('Cheese'); await sum('975 calories');
   });

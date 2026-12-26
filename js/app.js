@@ -78,7 +78,6 @@ function readNumber(text) {
 }
 
 let toastTimer;
-let leaving = false; // true while the message is "This isn’t saved yet", which is over once the screen changes
 function toast(message, action) {
   clearTimeout(toastTimer);
   $toast.replaceChildren(h('span', {}, message));
@@ -86,7 +85,6 @@ function toast(message, action) {
     $toast.append(h('button', { type: 'button', onclick: () => { $toast.hidden = true; action.run(); } }, action.label));
   }
   $toast.hidden = false;
-  leaving = Boolean(action?.leaving);
   toastTimer = setTimeout(() => { $toast.hidden = true; }, action ? 8000 : 4000);
 }
 
@@ -427,8 +425,14 @@ const pickRow = ({ key, name }, on, detail, choose) => h('li', { class: on ? 'on
 
 function groupBox(opened, group, label, chosen, rows) {
   const box = h('details', { open: opened.has(group) },
-    h('summary', {}, h('span', {}, h('b', {}, label), h('span', { class: 'detail' }, chosen))), h('ul', {}, rows));
-  box.addEventListener('toggle', () => { if (box.open) opened.add(group); else opened.delete(group); });
+    h('summary', { onclick: (event) => {
+      event.preventDefault();
+      const at = box.getBoundingClientRect().top;
+      for (const other of box.parentElement.children) other.open = other === box && !box.open; // one section open at a time
+      opened.clear();
+      if (box.open) opened.add(group);
+      window.scrollBy(0, box.getBoundingClientRect().top - at); // the heading stays under the finger when a section above it closes
+    } }, h('span', {}, h('b', {}, label), h('span', { class: 'detail' }, chosen))), h('ul', {}, rows));
   return box;
 }
 
@@ -1052,10 +1056,8 @@ const refresh = draw;
 
 const addPage = (where) => (where === dayKey() ? '#add' : `#add/${where}`);
 let previous = ''; // the screen before this one
-function goBack(up, sure = false) {
-  const route = location.hash.slice(1).split('/')[0];
-  const typed = route === 'edit' || route === 'build' || (route === 'add' && $screen.querySelector('[name=calories]')?.value);
-  if (dirty && typed && !sure) return toast('This isn’t saved yet.', { label: 'Leave anyway', leaving: true, run: () => goBack(up, true) });
+// Goes back at once, without asking, even if something typed isn't saved. The owner asked for that.
+function goBack(up) {
   dirty = false;
   // Step back when that is where the arrow points, so the phone's own back swipe stays in order.
   if (previous === up) history.back(); else location.hash = up;
@@ -1064,7 +1066,6 @@ function goBack(up, sure = false) {
 window.addEventListener('hashchange', async (event) => {
   dirty = false;
   previous = new URL(event.oldURL).hash;
-  if (leaving) $toast.hidden = true;
   if (!/^#(meal$|add\/meal|food\/|build\/|restaurants)/.test(location.hash)) unfinished();
   if (event.oldURL.includes('#add')) look.scroll = lastScroll;
   const returning = location.hash.startsWith('#add') && /#(food|build)\//.test(event.oldURL);
