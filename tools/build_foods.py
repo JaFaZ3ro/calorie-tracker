@@ -8,6 +8,9 @@ Needs pdftotext (poppler).
 """
 import csv, html, json, os, re, subprocess, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from food_names import friendly_names
+
 cnf_dir, pdf, out = sys.argv[1:4]
 fail = lambda msg: sys.exit('STOPPED: ' + msg)
 num = lambda s: int(float(s)) if float(s).is_integer() else float(s)
@@ -48,6 +51,12 @@ for f in rows('Food_Name.csv'):
     words = ' '.join(x.strip() for x in (f['Alternate_Description_EN'], f['Comment_EN']) if x.strip())
     cnf.append([int(f['Food_Code']), f['Food_Description_EN'].strip(), words, group_index[f['CNF_Food_Group_Code']],
                 a['208'], a['203'], a['205'], a['204'], portions.get(f['Food_Code'], [])])
+# Everyday names (see food_names.py). Health Canada's own name is kept last in each row, and shown in the app.
+names, same = friendly_names([(f[0], f[1], groups[f[3]]) for f in cnf])
+if same: fail(f'foods left with the same name: {[names[c] for c, *_ in same]}')
+for f in cnf:
+    if not names[f[0]]: fail(f'no name for food {f[0]}')
+    f.append(f[1]); f[1] = names[f[0]]
 
 # ---- Subway Canada: nutrition PDF ----
 text = subprocess.run(['pdftotext', '-layout', pdf, '-'], capture_output=True, text=True, check=True).stdout
@@ -136,8 +145,45 @@ if seen != set(SECTIONS): fail(f'headings not found: {set(SECTIONS) - seen}')
 left = [k for k, v in second.items() if v]
 if left: fail(f'rows missed: {left}')
 
+# ---- Which menu items can be taken apart? ----
+# Subway publishes each ingredient and each finished item, but not the recipe of its subs. A recipe is only kept when its
+# ingredients add up to the published item (weight within 1 g, calories within 10, protein, carbs and fat within 3 g).
+# Everything else gets no recipe, and the app then only lets extras be added to it.
+where = {(sections[f[1]][0], f[0]): i for i, f in enumerate(subway)}
+def part(section, name):
+    if (section, name) not in where: fail(f'ingredient missing: {name}')
+    return where[section, name]
+veg = [part('Vegetable topping', v) for v in ('Lettuce', 'Tomatoes', 'Onions, Red', 'Cucumbers')]
+mayo, sweet = part('Sauce or add-on', 'Mayonnaise'), part('Sauce or add-on', 'Sweet Onion Teriyaki Sauce')
+cheddar = part('Cheese topping', 'Cheddar, Processed')
+glazed = 'Chicken Strips, Sweet Onion Teriyaki Glazed'
+FILLING = {  # menu name: (protein, how many portions, sauce)
+    'Black Forest Ham': ('Ham, Black Forest', 1, mayo), 'B.L.T.': ('Bacon Slices (2 strips)', 3, mayo),
+    'Cold Cut Combo': ('Cold Cut Combo Meats', 1, mayo), 'Grilled Chicken': ('Chicken, Grilled', 1, mayo),
+    'Italian B.M.T.®': ('Italian B.M.T.® Meats', 1, mayo), 'Meatball Marinara': ('Meatballs with Marinara', 1, None),
+    'Rotisserie-Style Chicken': ('Rotisserie-Style Chicken', 1, mayo), 'Steak & Cheese': ('Steak (no cheese)', 1, mayo),
+    'Sweet Onion Chicken Teriyaki': (glazed, 1, sweet), 'Sweet Onion Teriyaki': (glazed, 1, sweet),
+    'Tuna (includes Mayonnaise)': ('Tuna (includes Mayonnaise)', 1, None), 'Turkey Breast': ('Turkey Breast', 1, mayo),
+    'Veggie Patty': ('Veggie Patty', 1, mayo),
+}
+kept = []
+for i, f in enumerate(subway):
+    kind_of, recipe = sections[f[1]][0], []
+    if f[0] in FILLING and kind_of in ('Classic sub', 'Wrap', 'Salad', 'Limited time or regional salad'):
+        protein, times, sauce = FILLING[f[0]]
+        if 'alad' in kind_of: recipe = [[part('Salad', 'Veggie Delite®'), 1]]
+        else:
+            recipe = [[part('Bread', 'Wrap' if kind_of == 'Wrap' else 'Italian'), 1], [cheddar, 1]] + [[v, 1] for v in veg]
+            if sauce is not None: recipe.append([sauce, 1])
+        recipe.append([part('Protein topping', protein), times])
+        total = [sum(subway[p][c] * n for p, n in recipe) for c in range(4, 9)]
+        if any(abs(a - b) > ok for a, b, ok in zip(total, f[4:9], (1, 10, 3, 3, 3))): recipe = []
+        else: kept.append(f'{f[0]} ({kind_of})')
+    f.append(recipe)
+
 data = {'cnf': {'groups': groups, 'measures': measures, 'foods': cnf},
         'subway': {'month': month.group(1), 'sections': sections, 'foods': subway}}
 with open(out, 'w', encoding='utf-8') as f: json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
 print(f'{len(cnf)} everyday foods, {sum(len(p) for p in portions.values()) // 2} measures ({skipped} skipped: no name in the source)')
+print(f'{len(kept)} menu items match their ingredients: ' + ', '.join(kept))
 print(f'{len(subway)} Subway items, {checked} read twice and matched, {month.group(1)}')

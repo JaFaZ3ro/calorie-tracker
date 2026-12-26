@@ -114,7 +114,7 @@ async function logging(t) {
   await check('rejects bad input and keeps what was typed', async () => {
     await tab('Add Food'); await h1('Add Food');
     await page.locator('[type=submit]').click(); await has('Enter a name');
-    await page.locator('[name=name]').fill('Soup'); await page.locator('[type=submit]').click(); await has('Enter the calories');
+    await page.locator('[name=name]').fill('Soup'); await page.locator('[type=submit]').click(); await has('enter its calories here');
     await page.locator('[name=calories]').fill('100'); await page.locator('[name=protein]').fill('lots');
     await page.locator('[type=submit]').click(); await has('Enter protein as a number');
     assert.equal(await page.locator('[name=name]').inputValue(), 'Soup');
@@ -208,7 +208,7 @@ async function offlineAndUpdates(t) {
 
   await check('updates itself, waits for half-typed food, keeps all data', async () => {
     t.edit = (file, body) => (file === 'sw.js' ? String(body).replace(/VERSION = \d+/, 'VERSION = 999')
-      : file === 'js/app.js' ? String(body).replace("'Edit Food' : 'Add Food'", "'Edit Food' : 'Add Food NEW'") : body);
+      : file === 'js/app.js' ? String(body).replace("'Add to Meal' : 'Add Food'", "'Add to Meal' : 'Add Food NEW'") : body);
     await tab('Add Food'); await h1('Add Food'); await page.locator('[name=name]').fill('Half typed');
     await page.evaluate(() => { window.oldPage = true; document.dispatchEvent(new Event('visibilitychange')); });
     await page.waitForFunction(async () => (await caches.keys()).join() === 'calorie-tracker-v999');
@@ -244,13 +244,13 @@ async function install(t) {
 // Compares the app with data/foods.json. That file is checked against the originals by tools/build_foods.py.
 async function foodList(t) {
   const { page, url, server, h1, tab, has, shot, noSideways } = t;
-  const search = (q) => page.getByLabel('Search foods').fill(q);
-  const from = (name) => page.locator('.pick').getByText(name).click();
+  const search = (q) => page.locator('[name=name]').fill(q);
+  const first = () => page.locator('.results .list li').first().innerText().then((s) => s.replace(/\s+/g, ' '));
   const addButton = page.getByRole('button', { name: 'Add food' });
   await check('finds an everyday food and scales it by household measure', async () => {
-    await page.goto(url); await h1('Today'); await tab('Add Food'); await page.getByText('Search the food list').click(); await h1('Food List');
-    await search('bananas'); await noSideways(); await shot('11-foods');
-    await page.locator('.list').getByText('Banana, raw', { exact: true }).click(); await h1('Banana, raw');
+    await page.goto(url); await h1('Today'); await tab('Add Food');
+    await search('bananas'); await page.locator('.results li').first().waitFor(); await noSideways(); await shot('11-foods');
+    await page.locator('.results li').first().click(); await h1('Banana (raw)'); await has('Health Canada’s name: Banana, raw');
     await has('Published numbers per 100 g'); await has('Canadian Nutrient File, Health Canada, 2026 (food 1704)');
     const raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/foods.json'), 'utf8')).cnf.foods.find((f) => f[0] === 1704);
     assert.equal(await page.locator('select option:checked').innerText(), '1 medium (18cm to 20cm long) (118 g)');
@@ -261,6 +261,31 @@ async function foodList(t) {
     await page.locator('[name=count]').fill('250'); assert.equal(await page.locator('.error').count(), 0); await noSideways(); await shot('12-food'); await addButton.click();
     await h1('Today'); await has('250 g');
   });
+  await check('searches inside Add Food as you type, and comes back to the same place', async () => {
+    await tab('Add Food'); assert.equal(await page.locator('.results .list').count(), 0);
+    for (const [typed, want] of [['apple', /^Apple \(raw/], ['milk', /^2% milk/], ['egg', /^Egg \(/], ['garbanzo', /^Chickpeas/], ['Cheese, cheddar', /cheddar cheese/i], ['yogourt', /^Yogurt/], ['bmt', /^Italian B.M.T/]]) {
+      await search(typed); await page.locator('.results li').first().waitFor(); assert.match(await first(), want);
+    }
+    await search('zzzz'); await has('No match in the food list'); assert.equal(await page.locator('.results li').count(), 0);
+    await search('cheese'); assert.equal(await page.locator('.results li').count(), 6); await page.getByText('Show more').click();
+    assert.equal(await page.locator('.results li').count(), 30); await page.locator('.results li').nth(25).scrollIntoViewIfNeeded();
+    const at = await page.evaluate(() => window.scrollY); assert(at > 0); await page.waitForTimeout(100);
+    await page.locator('.results li').nth(25).click(); await has('Published numbers per'); await page.goBack(); await h1('Add Food');
+    assert.equal(await page.locator('[name=name]').inputValue(), 'cheese'); assert.equal(await page.locator('.results li').count(), 30);
+    await page.waitForFunction((y) => Math.abs(window.scrollY - y) < 5, at);
+    await addButton.click(); await has('Tap a food in the list above');
+    await tab('Today'); await tab('Add Food'); assert.equal(await page.locator('[name=name]').inputValue(), '');
+    await page.goto(url + '#foods'); await h1('Add Food'); await page.goto(url + '#today'); await h1('Today'); // an address older versions used
+  });
+  await check('every everyday food has its own plain name, and still Health Canada’s', async () => {
+    const { foods } = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/foods.json'), 'utf8')).cnf;
+    assert.equal(new Set(foods.map((f) => f[1].toLowerCase())).size, foods.length);
+    for (const f of foods) {
+      assert.match(f[1], /^[^\s(),].*[^\s,(]$/, f[1]); assert(f[9], f[1]);
+      assert(!/ {2}|,,|\([^\w']| ,|undefined/.test(f[1]), f[1]);
+      const inside = f[1].match(/\(/g)?.length ?? 0; assert(inside <= 1 && (!inside || f[1].endsWith(')')), f[1]); // name (details)
+    }
+  });
   await check('shows where a logged food came from, and says when its numbers were changed', async () => {
     await page.locator('.list').getByText('Banana').click(); await h1('Edit Food'); await has('Source: Canadian Nutrient File');
     await page.locator('[name=calories]').fill('5'); await page.getByText('Save changes').click(); await h1('Today');
@@ -269,14 +294,13 @@ async function foodList(t) {
   await check('Subway footlong is exactly double the 6 inch, offline', async () => {
     await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await page.waitForFunction(() => navigator.serviceWorker.controller);
     server.closeAllConnections(); await new Promise((r) => server.close(r));
-    await page.goto(url + '#foods'); await h1('Food List'); await from('Subway'); await search('bacon steak');
-    await page.locator('.list').getByText("Steak'n Bacon").click(); await h1("Steak'n Bacon"); await has('Subway Canada nutrition PDF, October 2026');
+    await page.goto(url + '#add'); await h1('Add Food'); await search('bacon steak');
+    await page.locator('.results').getByText("Steak'n Bacon").click(); await h1("Steak'n Bacon"); await has('Subway Canada nutrition PDF, October 2026');
     assert.equal(await page.locator('.result .big').innerText(), '600');
     await page.locator('select').selectOption({ label: 'Footlong (514 g)' });
     assert.equal((await page.locator('.result').innerText()).replace(/\s+/g, ' ').trim(), '1,200 calories Protein 62 g Carbs 92 g Fat 64 g');
     await page.locator('[name=price]').fill('17.49'); await shot('14-subway'); await addButton.click();
     await has('$17.49'); await has('Footlong (514 g)');
-    await page.goto(url + '#foods'); await h1('Food List'); await from('Everyday'); await search('zzzz'); await has('No match');
     await new Promise((r) => server.listen(Number(new URL(url).port), r));
   });
 }
@@ -285,7 +309,7 @@ async function savedMeals(t) {
   const { page, seed, h1, tab, has, toast, shot, noSideways } = t;
   const press = (name) => page.getByRole('button', { name, exact: true }).click();
   const own = async (name, calories, protein, carbs, fat) => {
-    await page.getByText('Type in a food', { exact: true }).click(); await h1('Type In a Food');
+    await page.getByText('Add a food', { exact: true }).click(); await h1('Add to Meal');
     for (const [k, v] of Object.entries({ name, calories, protein, carbs, fat })) await page.locator(`[name=${k}]`).fill(String(v));
     await press('Add to meal'); await h1('New Meal');
   };
@@ -299,8 +323,8 @@ async function savedMeals(t) {
   await check('builds a meal from the food list and typed foods', async () => {
     await tab('Saved Meals'); await has('Save an order you have often'); await press('Make a new meal'); await h1('New Meal');
     await page.locator('[name=name]').fill('Usual Subway'); await page.locator('[name=price]').fill('14.99');
-    await page.getByText('Add from the food list').click(); await h1('Food List'); await page.getByLabel('Search foods').fill('teriyaki crunch');
-    await page.locator('.list').getByText('Teriyaki Crunch').first().click(); await press('Add to meal');
+    await page.getByText('Add a food', { exact: true }).click(); await h1('Add to Meal'); await page.locator('[name=name]').fill('teriyaki crunch'); await shot('14b-meal-search');
+    await page.locator('.results').getByText('Teriyaki Crunch').first().click(); await press('Add to meal');
     await h1('New Meal'); assert.equal(await page.locator('[name=name]').inputValue(), 'Usual Subway');
     await own('Cola', 140, 0, 39, 0); await has('Total: 680 calories'); await noSideways(); await shot('15-meal');
     await press('Save meal'); await has('680 calories, $14.99');
@@ -342,6 +366,70 @@ async function savedMeals(t) {
   });
 }
 
+// Expected totals here were worked out by hand from Subway's October 2026 PDF.
+async function subwayBuilder(t) {
+  const { page, url, seed, h1, tab, has, toast, shot, noSideways } = t;
+  const open = (name) => page.locator('summary', { hasText: name }).click();
+  const part = (name) => page.locator('.part').filter({ has: page.getByText(name, { exact: true }) }).click();
+  const press = (name) => page.getByRole('button', { name, exact: true }).click();
+  const sum = async (text) => { try { await page.locator('.sum', { hasText: text }).waitFor(); } catch { assert.equal(await page.locator('.sum').innerText(), text); } };
+  const find = async (text, group) => { await page.locator('[name=name]').fill(text); await page.locator('.results li', { hasText: group }).first().click(); };
+  await seed();
+  await check('customizes a menu sub: take off, double, add, footlong', async () => {
+    await tab('Add Food');
+    await find('black forest ham', 'Classic sub'); await page.getByText('Customize ingredients').click(); await page.locator('.sum').waitFor();
+    await sum('430 calories'); await shot('18-builder');                     // untouched = Subway's own number
+    await open('Sauces'); await part('Mayonnaise'); await sum('330 calories');
+    await open('Meat and protein'); await press('More Ham, Black Forest'); await press('More Ham, Black Forest'); await sum('390 calories');
+    await open('Veggies'); await part('Pickles'); await sum('391 calories');
+    await press('Footlong'); await sum('782 calories'); await sum('Protein 54, Carbs 98, Fat 20');
+    await noSideways(); await shot('19-builder-open');
+    await page.locator('[name=price]').fill('13.49'); await press('Add food'); await h1('Today');
+    await has('Subway Black Forest Ham (classic sub, your way)'); await has('Footlong (554 g): no Mayonnaise; double Ham, Black Forest; Pickles'); await has('$13.49');
+  });
+  await check('changes the ingredients of a logged sub', async () => {
+    await page.locator('.list').getByText('your way').click(); await h1('Edit Food'); await has('added up from the ingredients you chose');
+    await page.getByText('Change ingredients').click(); await page.locator('.sum').waitFor(); await sum('782 calories');
+    await open('Veggies'); await part('Pickles'); await press('Save changes'); await toast('Changes saved'); await h1('Today');
+    await has('780'); assert.equal(await page.locator('.list li').count(), 3); await has('$13.49');
+  });
+  await check('builds a sub from scratch, with half portions', async () => {
+    await page.goto(url + '#build/new'); await h1('Build Your Subway'); await sum('210 calories'); // Italian bread only
+    await press('Add food'); await toast('Choose at least one thing');
+    await open('Bread'); await part('Multigrain'); await open('Meat and protein'); await part('Chicken, Grilled');
+    await open('Cheese'); await part('Canadian Cheddar'); await open('Veggies'); await part('Lettuce');
+    await open('Sauces'); await part('Chipotle Southwest Sauce'); await press('Less Chipotle Southwest Sauce');
+    await sum('333 calories'); await sum('Protein 23, Carbs 37.5, Fat 11.5');
+    await press('Wrap'); await sum('433 calories'); // wrap is 300 instead of bread at 200
+    await press('Salad'); await press('6 inch'); await sum('333 calories'); // bread and lettuce come back
+  });
+  await check('salad doubles the sauce, and bread without footlong numbers is refused', async () => {
+    await page.goto(url + '#today'); await h1('Today'); await page.goto(url + '#build/new'); await h1('Build Your Subway');
+    await press('Salad'); await open('Meat and protein'); await part('Turkey Breast'); await open('Sauces'); await part('Peppercorn Ranch Sauce');
+    await sum('280 calories'); assert.equal(await page.locator('summary', { hasText: 'Veggies' }).count(), 0); // 50 + 70 + 80 twice
+    await press('6 inch'); await open('Bread'); await part('Gluten Free Bread (as packaged)'); await press('Footlong'); await toast('no footlong numbers');
+    await sum('480 calories'); // still 6 inch: 330 + 70 + 80
+  });
+  await check('a sub with no published recipe only takes extras', async () => {
+    await page.goto(url + '#add'); await h1('Add Food'); await find('bourbon brisket', 'Steak sub'); await page.getByText('Add extras').click(); await has('doesn’t publish what goes into this one');
+    await sum('690 calories'); assert.equal(await page.locator('summary', { hasText: 'Bread' }).count(), 0);
+    await open('Cheese'); await part('Habanero Jack'); await sum('730 calories'); await shot('20-extras');
+  });
+  await check('works inside a saved meal, and survives a backup', async () => {
+    await press('Save as a meal'); await h1('New Meal'); await page.locator('[name=name]').fill('Brisket order'); await page.locator('[name=price]').fill('14');
+    await page.getByText('Change ingredients').click(); await page.locator('.sum').waitFor(); await sum('730 calories');
+    await open('Cheese'); await press('More Habanero Jack'); await press('Save changes'); await h1('New Meal'); await has('Total: 750 calories'); // 1½ times
+    assert.equal(await page.locator('.items li').count(), 1); await shot('21-meal-item');
+    await press('Save meal'); await has('750 calories, $14.00'); await press('Log Brisket order now'); await h1('Today');
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]);
+    const b = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); await toast('Backup exported');
+    await page.evaluate(() => new Promise((ok, no) => { const r = indexedDB.open('calorie-tracker'); r.onerror = no; r.onsuccess = () => { const tx = r.result.transaction(['entries', 'meals'], 'readwrite'); tx.objectStore('entries').clear(); tx.objectStore('meals').clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
+    await t.imp(b); await toast(`Import done: ${b.entries.length + 1} added`);
+    await tab('Today'); await page.locator('.list').getByText('your way').first().click(); await page.getByText('Change ingredients').click(); await page.locator('.sum').waitFor(); await sum('780 calories');
+    await page.setViewportSize({ width: 320, height: 568 }); await open('Meat and protein'); await noSideways(); await shot('22-small-builder');
+  });
+}
+
 // Starts on the first version that was ever published, logs food there, then lets it update itself to this one.
 async function upgradeFromVersion1(t) {
   const { page, url, tab, has } = t;
@@ -373,7 +461,7 @@ async function iphone({ page, url, has }) {
   await Promise.all([
     files().catch(() => {}),
     part(browser, logging), part(browser, backups), part(browser, offlineAndUpdates), part(browser, install),
-    part(browser, foodList), part(browser, savedMeals), part(browser, upgradeFromVersion1),
+    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1),
     part(browser, iphone, 'iPhone 13'),
   ]);
   await browser.close();

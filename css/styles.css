@@ -160,12 +160,14 @@ select { font-size: 1.125rem; padding-right: 2.5rem; text-overflow: ellipsis;
   background-image: linear-gradient(45deg, transparent 50%, var(--ink) 50%), linear-gradient(-45deg, transparent 50%, var(--ink) 50%);
   background-size: .5rem .5rem; background-repeat: no-repeat; background-position: right 1.375rem center, right .9rem center; }
 
-/* Food list */
-.lead { display: grid; gap: 1.5rem; margin-bottom: 1rem; }
+/* Food search and portions */
+.results { display: grid; gap: 1rem; }
+.results:empty { display: none; }
+.results .list { margin-top: 0; }
+.name .more { font-weight: 400; }
+.or { margin-top: .75rem; }
 .block { display: block; font-weight: 650; }
 h1.long { font-size: 1.625rem; overflow-wrap: anywhere; }
-.finder { position: sticky; top: 0; z-index: 1; display: grid; gap: .75rem; padding: .5rem 0 .75rem; background: var(--page); }
-.finder + div .list { margin-top: 0; border-top: 0; }
 .pick { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
 .pick button {
   min-height: 3rem; border: 2px solid var(--edge); border-radius: .625rem; padding: 0 .25rem;
@@ -176,6 +178,33 @@ h1.long { font-size: 1.625rem; overflow-wrap: anywhere; }
 .trio b, .trio span { display: block; }
 .published { margin: 1.5rem 0 0; font-size: 1rem; }
 .published p { margin-top: .375rem; }
+
+/* Build a Subway order */
+.pick.four { grid-template-columns: repeat(4, auto); }
+.pick:not(.four):has(> :nth-child(2):last-child) { grid-template-columns: 1fr 1fr; }
+.groups { border-top: 1px solid var(--line); }
+.groups details { border-bottom: 1px solid var(--line); }
+.groups summary { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 4.25rem; padding: .75rem 0; cursor: pointer; list-style: none; }
+.groups summary::-webkit-details-marker { display: none; }
+.groups summary::after { content: ""; flex: none; width: .75rem; height: .75rem; margin-right: .375rem; border: solid var(--ink); border-width: 0 3px 3px 0; transform: rotate(45deg) translate(-3px, -3px); }
+.groups details[open] summary::after { transform: rotate(-135deg) translate(-3px, -3px); }
+.groups summary b { display: block; font-size: 1.25rem; }
+.groups ul { padding-bottom: .75rem; }
+.groups li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .25rem .75rem; margin-bottom: .5rem; border: 2px solid transparent; border-radius: .75rem; background: var(--tint); }
+.groups li.on { border-color: var(--beet); background: none; }
+.part { flex: 1 1 9rem; min-height: 3.75rem; padding: .5rem .875rem; border: 0; font: inherit; text-align: left; color: var(--ink); background: none; cursor: pointer; }
+.part span { display: block; }
+.stepper { display: flex; align-items: center; margin-left: auto; padding-right: .375rem; }
+.stepper span { min-width: 5rem; text-align: center; font-weight: 700; }
+.stepper button { width: 3rem; height: 3rem; border: 0; border-radius: .625rem; font: inherit; font-size: 1.75rem; line-height: 1; font-weight: 600; color: var(--on-beet); background: var(--beet); cursor: pointer; }
+.stepper button:disabled { opacity: .4; }
+.sum {
+  position: sticky; bottom: calc(env(safe-area-inset-bottom) + var(--tabs)); margin: 0 -1.25rem; padding: .75rem 1.25rem;
+  background: var(--page); border-top: 1px solid var(--line);
+}
+.sum b { display: block; font-size: 1.5rem; line-height: 1.2; font-weight: 800; }
+.links { display: flex; flex-wrap: wrap; column-gap: 1rem; grid-column: 1 / -1; }
+.list .links a { display: inline-flex; min-height: 2.75rem; padding: 0; border: 0; color: var(--beet); text-decoration: underline; }
 
 /* Saved meals */
 .filter {

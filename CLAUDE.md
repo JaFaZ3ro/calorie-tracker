@@ -3,7 +3,7 @@
 A personal calorie tracker, used from a phone's Home Screen. The owner does not code: explain things in plain words, and say what they will see or need to tap.
 
 ## What it does
-- Five tabs: Today, Add Food, Saved Meals, History, Settings. Add Food leads to a built-in Food List that works offline.
+- Five tabs: Today, Add Food, Saved Meals, History, Settings. The Food box in Add Food searches a built-in food list as you type, offline; there is no separate search page. The same screen adds foods to a saved meal (`#add/meal`).
 - Tracks calories, protein, carbs, fat and an optional price. The owner sets their own daily targets.
 - Foods can be added, edited and deleted. Export Backup and Import Backup are in Settings.
 - Saved Meals hold a regular order with its price and log it in one tap. Their filter means all of: over 50 g carbs, over 30 g protein, under 20 g fat, under $15. Exactly 50, 30, 20 or $15 does not count, and a meal with a missing number is listed as "can't check", never guessed.
@@ -24,8 +24,12 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - **Never make up, estimate or hand-edit nutrition numbers.** `data/foods.json` comes only from `tools/build_foods.py`, which copies the official files and stops if anything looks wrong. If a download fails, stop and tell the owner.
 - Everyday foods: Canadian Nutrient File 2026, Health Canada (open.canada.ca dataset `1b6139bd-ed7e-4043-bc28-ff00e10f3109`, the "All Resource Data" zip). Values are per 100 g. Only measure type 6 is a portion; type 3 is waste and type 9 is cooking yield.
 - Subway: the newest "CAN_Nutrition_ENG" PDF linked from subway.com/en-ca/menunutrition/nutrition (now `CAN_Nutrition_ENG_9-16-26.pdf`, headed October 2026). Subs are for 6 inch; a footlong is exactly double, as the PDF says.
+- Subway builder: choose size, bread, protein, cheese, veggies and sauces, each from half to triple. From scratch it adds up Subway's published ingredient numbers. From a menu item it uses Subway's number for that item, plus or minus the changes. Footlong doubles everything; a salad doubles only the sauce and already includes its vegetables, as the PDF says.
+- Subway does not publish recipes. `tools/build_foods.py` keeps a recipe only when its ingredients add up to the published item. Items without one take extras only; never guess what is in them.
 - Always show the source on foods, on logged entries and on meal items. If the owner changes the numbers, the source says so.
+- Everyday names: `tools/food_names.py` rewords Health Canada's names, never by hand in `foods.json`. One pattern for every food: what you would call it, then the details in brackets, with how it is cooked or stored first. `Banana, raw` is `Banana (raw)`; `Cheese, cheddar, reduced fat` is `Cheddar cheese (reduced fat)`. No two foods may share a name (the build stops). Never drop a word that changes which food it is. The official name stays in the data, on the food's screen and in the search.
 - After rebuilding the list, show the owner 10 random foods beside the original numbers. Update the source names in `js/foods.js` and Settings.
+- A logged or saved Subway order keeps its choices in `build` (`{ size, menu, parts }`, using ingredient names as keys) so it can be changed later. Backups must carry it.
 - Logged food and saved meals keep their own copy of the numbers, so a new list never changes the past.
 
 ## Look and feel
@@ -35,8 +39,8 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 
 ## Testing
 - Run `node tests/test.cjs` before every commit (needs Playwright with Chromium). Add a folder name to save screenshots: `node tests/test.cjs /tmp/shots`. Look at them after visual changes.
-- It runs at phone size under `/calorie-tracker/` and covers offline use, updates, backups, the food list, saved meals, and updating from version 1 with food already logged. Keep its parts independent so they run side by side.
+- It runs at phone size under `/calorie-tracker/` and covers offline use, updates, backups, the food list, the Subway builder, saved meals, and updating from version 1 with food already logged. Keep its parts independent so they run side by side.
 - It uses Chromium only. iPhone behaviour (share sheet for export, Home Screen install) has to be checked on a real phone.
 
 ## Files
-- `index.html` page frame and tabs; `js/app.js` screens; `js/foods.js` food list search and portions; `js/db.js` saved data; `data/foods.json` the food list; `sw.js` offline and updates; `manifest.webmanifest` and `icons/` install details.
+- `index.html` page frame and tabs; `js/app.js` screens; `js/foods.js` food list search and portions; `tools/` makes the food list and its names; `js/db.js` saved data; `data/foods.json` the food list; `sw.js` offline and updates; `manifest.webmanifest` and `icons/` install details.

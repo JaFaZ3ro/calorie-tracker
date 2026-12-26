@@ -9,35 +9,37 @@ export function loadFoods() {
   return loading;
 }
 
-const plain = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f®]/g, '').replace(/\./g, '').replace(/[^a-z0-9%]+/g, ' ').trim();
+const plain = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f®]/g, '').replace(/\./g, '').replace(/yogourt/g, 'yogurt').replace(/[^a-z0-9%]+/g, ' ').trim();
+const mainWords = (name) => plain(name.split(' (')[0]).split(' ').length; // how many words come before the brackets
 const tidy = (n) => Math.round(n * 10) / 10;
 // 0 = "1 slice", 1 = "125 ml mashed", 2 = plain "125 ml" or "75 g"
 const portionRank = (name) => (/^\d+ ?(g|ml)$/i.test(name) ? 2 : /^\d+ ?(g|ml)\b/i.test(name) ? 1 : 0);
 
 function unpack(data) {
   const { groups, measures, foods } = data.cnf;
-  const everyday = foods.map(([code, name, extra, group, calories, protein, carbs, fat, m]) => {
+  const everyday = foods.map(([code, name, extra, group, calories, protein, carbs, fat, m, official]) => {
     const portions = [];
     for (let i = 0; i < m.length; i += 2) portions.push([measures[m[i]], m[i + 1]]);
     return {
-      id: `c${code}`, from: 'everyday', name, group: groups[group],
+      id: `c${code}`, from: 'everyday', name, official, group: groups[group],
       source: `Canadian Nutrient File, Health Canada, 2026 (food ${code})`,
       calories, protein, carbs, fat, per: '100 g', portionList: portions,
-      find: plain(name).split(' '), extra: plain(extra).split(' '),
+      find: plain(name).split(' '), main: mainWords(name), extra: plain(`${official} ${extra}`).split(' '),
     };
   });
   const { month, sections, foods: subs } = data.subway;
-  const subway = subs.map(([name, section, kind, limited, grams, calories, protein, carbs, fat], i) => {
+  const subway = subs.map(([name, section, kind, limited, grams, calories, protein, carbs, fat, recipe], i) => {
     const [group, , note] = sections[section];
     return {
       id: `s${i}`, from: 'subway', name, group, note, kind, limited: Boolean(limited), grams,
+      key: `${group}|${name}`, recipe: recipe.map(([part, times]) => [`s${part}`, times]),
       source: `Subway Canada nutrition PDF, ${month}`,
       calories, protein, carbs, fat, per: ['serving', '6 inch', 'amount on a 6 inch'][kind],
-      find: plain(name).split(' '), extra: plain(`${group} subway ${kind === 1 ? '6 inch footlong foot long sub' : ''}`).split(' '),
+      find: plain(name).split(' '), main: mainWords(name), extra: plain(`${group} subway ${kind === 1 ? '6 inch footlong foot long sub' : ''}`).split(' '),
     };
   });
   const all = [...subway, ...everyday];
-  return { all, byId: new Map(all.map((f) => [f.id, f])) };
+  return { all, byId: new Map(all.map((f) => [f.id, f])), byKey: new Map(subway.map((f) => [f.key, f])) };
 }
 
 // Portions to choose from. times = how many of the published amount it is.
@@ -73,14 +75,23 @@ const forms = (word) => (word.length < 4 || !word.endsWith('s') ? [word]
 
 // Ready-to-eat foods are listed before powders and uncooked ones, unless those words were typed.
 const NOT_READY = new Set(['dried', 'dry', 'powder', 'powdered', 'dehydrated', 'uncooked', 'unprepared', 'undiluted', 'substitute', 'flour', 'infant', 'babyfood']);
+const PRODUCE = /^(Fruits|Vegetables)/;
 
 function score(food, tokens) {
-  let total = food.find.length * 0.4 + (food.find.some((w) => NOT_READY.has(w) && !tokens.some((t) => t.some((f) => w.startsWith(f)))) ? 4 : 0) + (food.kind === 2 ? 3 : 0);
+  const typed = (w) => tokens.some((t) => t.some((f) => w.startsWith(f)));
+  let total = food.find.length * 0.3 + (food.kind === 2 ? 3 : 0);
+  if ([...food.find, ...food.extra].some((w) => NOT_READY.has(w) && !typed(w))) total += 4;
+  // "apple" should find an apple before apple juice, and a raw one before a canned one; for meat, a cooked one first.
+  // The last word says what a food is: "2% milk" is milk, "milk crackers" are not.
+  const main = food.find.slice(0, food.main);
+  const last = main.findLastIndex ? main.findLastIndex(typed) : main.map(typed).lastIndexOf(true);
+  total += last < 0 ? 6 : (last + 1 - main.filter(typed).length) * 2 + (main.length - 1 - last) * 4;
+  if (food.official && food.find.includes('raw')) total += PRODUCE.test(food.group) ? -2 : 1;
   for (const token of tokens) {
     let best = Infinity;
     for (const form of token) {
       food.find.forEach((word, i) => {
-        if (word.startsWith(form)) best = Math.min(best, i + (word === form || token.includes(word) ? 0 : 3));
+        if (word.startsWith(form)) best = Math.min(best, (i < food.main ? 0 : 4 + i * 0.1) + (word === form || token.includes(word) ? 0 : 3));
       });
       if (best > 20 && food.extra.some((word) => word.startsWith(form))) best = Math.min(best, 20);
     }
@@ -90,9 +101,76 @@ function score(food, tokens) {
   return total;
 }
 
-export function searchFoods(all, text, from) {
+export function searchFoods(all, text) {
   const tokens = plain(text).split(' ').filter(Boolean).map(forms);
-  const list = from === 'all' ? all : all.filter((f) => f.from === from);
-  if (!tokens.length) return from === 'subway' ? list : [];
-  return list.map((f) => [score(f, tokens), f]).filter(([s]) => s !== null).sort((a, b) => a[0] - b[0]).map(([, f]) => f);
+  if (!tokens.length) return [];
+  return all.map((f) => [score(f, tokens), f]).filter(([s]) => s !== null).sort((a, b) => a[0] - b[0]).map(([, f]) => f);
+}
+
+/* ---------- Building a Subway order from its ingredients ---------- */
+
+export const SIZES = [['six', '6 inch'], ['foot', 'Footlong'], ['wrap', 'Wrap'], ['salad', 'Salad']];
+export const PART_GROUPS = [
+  ['Bread', 'Bread'], ['Protein topping', 'Meat and protein'], ['Cheese topping', 'Cheese'],
+  ['Vegetable topping', 'Veggies'], ['Sauce or add-on', 'Sauces'],
+];
+export const SALAD_BASE = 'Salad|Veggie Delite®';
+export const WRAP_BREAD = 'Bread|Wrap';
+export const ITALIAN = 'Bread|Italian';
+
+// The size a menu item comes in, or null if Subway gives no ingredient amounts for that kind of item.
+export function sizeOfMenu(food) {
+  if (food?.from !== 'subway') return null;
+  if (food.kind === 1 && food.group !== 'Bread') return 'six';
+  if (food.group === 'Wrap' || food.group === 'Breakfast wrap') return 'wrap';
+  if (food.group === 'Salad' || food.group === 'Limited time or regional salad') return 'salad';
+  return null;
+}
+export function partsIn(all, group, size) {
+  return all.filter((f) => f.from === 'subway' && f.group === group
+    && (group !== 'Bread' ? f.kind === 2 : f.name !== 'Ciabatta' && f.key !== WRAP_BREAD && (size !== 'foot' || f.kind === 1)));
+}
+// The PDF says: double everything for a footlong, and double the sauces for a salad.
+const timesFor = (size, food) => (size === 'foot' || (size === 'salad' && food.group === 'Sauce or add-on') ? 2 : 1);
+
+export const recipeParts = (menu, byId) => Object.fromEntries(menu.recipe.map(([id, times]) => [byId.get(id).key, times]));
+
+const COUNTED = ['calories', 'protein', 'carbs', 'fat', 'grams'];
+// build = { size, menu: key of the menu item it started from or null, parts: { ingredient key: how much } }
+// Without a menu item: the ingredients added up. With one: Subway's number for it, plus or minus what was changed.
+export function totalOfBuild(build, { byId, byKey }) {
+  const menu = build.menu && byKey.get(build.menu);
+  const usual = menu ? recipeParts(menu, byId) : {};
+  const out = {};
+  for (const n of COUNTED) {
+    let sum = menu ? menu[n] * (build.size === 'foot' ? 2 : 1) : 0;
+    for (const key of new Set([...Object.keys(usual), ...Object.keys(build.parts)])) {
+      const food = byKey.get(key);
+      sum += food[n] * timesFor(build.size, food) * ((build.parts[key] ?? 0) - (usual[key] ?? 0));
+    }
+    out[n] = Math.max(0, n === 'calories' ? Math.round(sum) : tidy(sum));
+  }
+  return out;
+}
+
+export const howMuch = (n) => ({ 0.5: 'Half', 1: 'Regular', 1.5: '1½ times', 2: 'Double', 3: 'Triple' }[n] ?? `${n} times`);
+export const LEVELS = [0, 0.5, 1, 1.5, 2, 3];
+
+export function describeBuild(build, { byId, byKey }) {
+  const size = SIZES.find(([k]) => k === build.size)[1];
+  const { grams, ...numbers } = totalOfBuild(build, { byId, byKey });
+  const label = (key, n) => `${n === 1 ? '' : `${howMuch(n).toLowerCase()} `}${byKey.get(key).name}`;
+  const menu = build.menu && byKey.get(build.menu);
+  const usual = menu ? recipeParts(menu, byId) : {};
+  const list = [];
+  for (const key of Object.keys(usual)) if (!build.parts[key]) list.push(`no ${byKey.get(key).name}`);
+  for (const [key, n] of Object.entries(build.parts)) if (n && n !== usual[key] && key !== SALAD_BASE && key !== WRAP_BREAD) list.push(label(key, n));
+  const meats = Object.keys(build.parts).filter((k) => build.parts[k] && byKey.get(k).group === 'Protein topping').map((k) => byKey.get(k).name);
+  const what = { wrap: 'wrap', salad: 'salad' }[build.size] ?? 'sub';
+  return {
+    name: menu ? `Subway ${menu.name} (${menu.group.toLowerCase()}${list.length ? ', your way' : ''})` : `Subway ${what}: ${meats.join(' + ') || 'no meat'}`,
+    portion: `${size} (${grams} g)${list.length ? `: ${list.join('; ')}` : ''}`,
+    source: byKey.get(ITALIAN).source + (list.length ? ', added up from the ingredients you chose' : ''),
+    ...numbers,
+  };
 }
