@@ -622,8 +622,16 @@ async function suggestLogic(t) {
     assert(either.ideas.some((i) => i.place) && either.ideas.every((i) => i.place || i.meal.quick)); // restaurants are not filtered by it
     const natural = await find({ wish: { whole: true } }); assert(natural.ideas.length && natural.ideas.every((i) => i.meal?.whole)); // restaurants never count
     const out = await find({ wish: { kind: 'takeaway' } }); assert(out.ideas.every((i) => i.place));
-    assert.deepEqual([...new Set(out.ideas.map((i) => i.place))].sort(), ['barburrito', 'chipotle', 'dominos', 'jjbean', 'pitapit', 'subway']);
+    assert.deepEqual([...new Set(out.ideas.map((i) => i.place))].sort(), ['barburrito', 'chipotle', 'dominos', 'jjbean', 'pitapit', 'subway', 'tims']);
     assert.equal(new Set(out.ideas.slice(0, 3).map((i) => i.place)).size, 3); // three different places
+  });
+  await check('Tim Hortons: ideas suit the meal, and Never suggest knows what is in them', async () => {
+    const names = async (wish, never = []) => (await find({ wish: { kind: 'takeaway', ...wish }, never, closed: ['subway', 'chipotle', 'barburrito', 'pitapit', 'dominos', 'jjbean'], eaten: { calories: 500, protein: 20, carbs: 50, fat: 20 } })).ideas.map((i) => i.name).join('; ');
+    const [breakfast, lunch, snack] = [await names({ meal: 'breakfast' }), await names({ meal: 'lunch' }), await names({ meal: 'snack' })];
+    assert(/English muffin/.test(breakfast) && !/donut|Chicken/.test(breakfast)); assert(/loaded bowl/.test(lunch) && !/donut|coffee|Capp|English muffin/.test(lunch)); assert(/Protein latte/.test(snack) && !/Iced Capp|quencher|syrup$/.test(snack));
+    assert(/parfait/i.test(snack) && /Reese/.test(snack)); assert(!/parfait|Reese|pecan|walnut/i.test(await names({ meal: 'snack' }, ['nuts']))); // the allergen sheet says so
+    const noMeat = await names({ meal: 'lunch' }, ['meat']); assert(/veggie loaded wrap/.test(noMeat) && !/chicken|steak|ham |BLT|Supreme|Chili/i.test(noMeat)); assert(!/BELT|sausage|bacon/i.test(await names({ meal: 'breakfast' }, ['meat'])));
+    assert(/chowder/.test(snack) && !/chowder/.test(await names({ meal: 'snack' }, ['fish'])));
   });
   await check('restaurants that are off never show, also in saved meals', async () => {
     const saved = [{ id: 'a', name: 'My usual', items: [{ name: 'Subway sub: Chicken', calories: 700, protein: 47, carbs: 62, fat: 27, build: { size: 'six', menu: null, parts: {} } }] }];
@@ -717,7 +725,7 @@ async function suggestScreens(t) {
     await page.locator('.back').click(); await h1('Suggest a Meal'); await has('No calories left');
   });
   await check('Settings: restaurants and Never suggest, which carry on the list', async () => {
-    await page.getByText('Restaurants and foods to leave out').click(); await h1('Settings'); assert(await page.locator('#leaveout').evaluate((el) => Math.abs(el.getBoundingClientRect().top) < 200)); assert.equal(await page.locator('#leaveout .filter[aria-pressed=true]').count(), 6); await has('Don’t rely on it for allergies');
+    await page.getByText('Restaurants and foods to leave out').click(); await h1('Settings'); assert(await page.locator('#leaveout').evaluate((el) => Math.abs(el.getBoundingClientRect().top) < 200)); assert.equal(await page.locator('#leaveout .filter[aria-pressed=true]').count(), 7); await has('Don’t rely on it for allergies');
     await page.locator('[name=protein]').fill('121'); await page.locator('#leaveout .filter', { hasText: 'Domino’s' }).click();
     const add = async (word) => { await page.locator('[name=never]').fill(word); await press('Add'); };
     await add('Mushrooms'); await toast('Meals with mushrooms won’t be suggested'); await add('mushrom'); await toast('Check the spelling'); await add('egg'); assert.equal(await on('Eggs'), 1); await add(' '); await has('Type a food'); await press('Fish');
@@ -999,8 +1007,25 @@ async function menus(t) {
     await page.locator('.list').getByText('Domino’s', { exact: true }).count().then((n) => assert.equal(n, 1)); // one row for all of it
     await page.locator('.list').getByText('Domino’s', { exact: true }).click(); await h1('Domino’s'); await page.locator('summary', { hasText: 'Chicken' }).click(); await page.getByText('Hot wings').click(); await h1('Hot wings');
     await page.locator('.back').click(); await h1('Domino’s'); await page.locator('summary', { hasText: 'Chicken' }).click(); await page.getByText('Hot wings').click(); await press('Add to meal'); await h1('Create a Meal'); await has('Domino’s Hot wings');
-    await page.getByText('Build from a restaurant').click(); await page.locator('.list').getByText('JJ Bean', { exact: true }).click(); await h1('Add to Meal'); assert.equal(await page.locator('[name=name]').inputValue(), 'JJ Bean');
-    await tab('Add Food'); assert.equal(await page.locator('[name=name]').inputValue(), ''); // the name is only typed in once
+  });
+  await check('JJ Bean: its menu opens in sections, and goes back to them', async () => {
+    await page.getByText('Build from a restaurant').click(); await page.locator('.list').getByText('JJ Bean', { exact: true }).click(); await h1('JJ Bean'); assert.equal(await page.getByText('Start from scratch').count(), 0);
+    await page.locator('summary', { hasText: 'Meals' }).click(); await page.getByText('Egg salad sandwich (croissant)').click(); await h1('Egg salad sandwich (croissant)'); await page.locator('.back').click(); await h1('JJ Bean');
+    await page.locator('.back').click(); await h1('Pick a Restaurant');
+  });
+  await check('Tim Hortons: the menu, a sandwich, sizes, one of two bites, and its source, offline', async () => {
+    await page.context().setOffline(true);
+    await page.locator('.list').getByText('Tim Hortons', { exact: true }).click(); await h1('Tim Hortons'); await t.noCuts('Tim Hortons menu'); await shot('32-tims');
+    await page.locator('summary', { hasText: 'Breakfast sandwiches' }).click(); await t.noCuts('Tim Hortons breakfast'); await shot('33-tims-open');
+    await page.getByText('Protein bagel BELT sandwich').click(); await h1('Protein bagel BELT sandwich'); for (const n of ['480', '33 g', '49 g', '18 g']) await has(n); await shot('34-tims-item');
+    assert.deepEqual(await page.locator('select[name=portion] option').allTextContents(), ['1 sandwich']); // no weights are published, so none is shown
+    await press('Add to meal'); await h1('Create a Meal'); await has('Tim Hortons Protein bagel BELT sandwich'); await has('Source: Tim Hortons Canada nutrition guide, July 2026');
+    await find('tim hortons double double large', 'Double double coffee (large)'); await has('250');
+    await find('blackberry quencher frozen small', 'Blackberry yuzu quencher (frozen, small)'); await has('330');
+    await find('omelette bites bacon', 'Bacon & cheese omelette bites'); await portion('1 bite'); await has('105');
+    await find('honey dip timbit', 'Honey dip Timbit'); await page.locator('[name=count]').fill('4'); await has('200'); await page.locator('form button[type=submit]').click(); await toast('Added'); await h1('Today'); await has('Tim Hortons Honey dip Timbit');
+    await tab('Add Food'); await page.locator('[name=name]').fill('Tim Hortons'); await page.getByText('See the Tim Hortons menu').click(); await h1('Tim Hortons'); await page.locator('.back').click(); await h1('Add Food');
+    await page.context().setOffline(false);
   });
 }
 

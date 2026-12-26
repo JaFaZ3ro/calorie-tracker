@@ -59,13 +59,13 @@ export const groupOf = (word) => ({ egg: 'eggs', nut: 'nuts', seafood: 'fish' }[
 const WORDS = Object.fromEntries(Object.entries({
   meat: `meat meats chicken steak beef bacon ham turkey pork sausage pepperoni salami meatball barbacoa carnitas donair shawarma souvlaki gyro brisket
     rib ribs chorizo prosciutto wing lamb veal duck club blt bmt cuts meatzza extravaganzza rancher poutine gravy bolognese hamburger burger hot-dog wiener
-    pastrami teriyaki-crunch pizza-sub loaded`,
+    pastrami teriyaki-crunch pizza-sub loaded belt chili supreme-stack`,
   fish: 'fish tuna salmon cod shrimp prawn crab lobster anchovy anchovies sardine trout halibut tilapia haddock squid scallop clam mussel oyster sushi seafood caesar',
   dairy: `cheese cheesy cheddar mozzarella parmesan feta provolone swiss halloumi milk butter yogurt cream creamy queso crema tzatziki ranch alfredo asiago jack
     whey ricotta latte cappuccino caesar custard croissant icing ice-cream donair-sauce pizza lasagna quesadilla kefir pesto meatball`,
   eggs: `egg mayo mayonnaise aioli omelette omelet frittata quiche caesar ranch custard ancho-chipotle bang-bang burrito-sauce jalapeno-eclipse special-sauce
     southwest-sauce sandwich-sauce pancake waffle meatball`,
-  nuts: 'nut peanut almond walnut pecan cashew hazelnut pistachio macadamia nutella pesto granola praline energy-bar',
+  nuts: 'nut peanut almond walnut pecan cashew hazelnut pistachio macadamia nutella pesto granola praline energy-bar parfait reeses',
   gluten: `bread toast bagel pita tortilla pasta spaghetti macaroni penne noodle couscous flour wheat oat oatmeal porridge barley rye crust pizza sandwich sub wrap
     burrito quesadilla soft-shell croissant muffin bun roll cookie cake donut doughnut scone cracker croutons flatbread ciabatta italian multigrain breaded crispy crunchy
     crunch falafel patty meatball strips soy-sauce teriyaki granola pancake waffle beer lasagna pie cereal`,
@@ -73,7 +73,7 @@ const WORDS = Object.fromEntries(Object.entries({
 // Words that sound like a group but aren't one.
 const NOT = {
   dairy: /\b(peanut|almond|nut|cashew|apple) butter\b|\bbutter(nut|head)\b|\b(soy|oat|almond|coconut|rice) (milk|cream|yogurt)\b|\bvegan\b.*|\bcream of tartar\b/g,
-  eggs: /\bvegan\b.*/g, meat: /\bvegan\b.*|\bmeatless\b.*/g, fish: /\bvegan\b.*/g,
+  eggs: /\bvegan\b.*/g, meat: /\b(veggie|cheese|egg) loaded\b|\bsweet chili\b|\bchili (powder|sauce|flakes?|peppers?|lime)\b|\bvegan\b.*|\bmeatless\b.*/g, fish: /\bvegan\b.*/g,
   gluten: /.*\bgluten free\b.*|\brice noodles?\b|\b(crispy )?corn tortillas?\b|\bhard shell\b/g, nuts: /\bnut free\b/g,
 };
 
@@ -136,12 +136,20 @@ const scaled = (part, by) => Math.max(part.step, Math.ceil(tidy(part.normal * by
 
 /* ---------- Takeaway ---------- */
 
-export const PLACES = [['subway', 'Subway'], ['chipotle', 'Chipotle'], ['barburrito', 'barBURRITO'], ['pitapit', 'Pita Pit'], ['dominos', 'Domino’s'], ['jjbean', 'JJ Bean']];
+export const PLACES = [['subway', 'Subway'], ['chipotle', 'Chipotle'], ['barburrito', 'barBURRITO'], ['pitapit', 'Pita Pit'], ['dominos', 'Domino’s'], ['jjbean', 'JJ Bean'], ['tims', 'Tim Hortons']];
 const MAIN = ['lunch', 'dinner'];
 const SUGARY = /cookie|brownie/i;
 
 // Which meals a finished item suits. Things like dips suit none.
 function timesOf(place, group, name) {
+  if (place === 'tims') {
+    if (/^Drink extras|^Bagel toppings/.test(group)) return [];
+    if (/drinks$/.test(group)) return /protein/i.test(name) ? ['snack'] : []; // the others are mostly sugar or milk
+    if (/^Chili/.test(name)) return [...MAIN, 'snack'];
+    if (/^Bagels/.test(group) || (group === 'Baked goods' && !SUGARY.test(name)) || /parfait|bites/i.test(name)) return ['breakfast', 'snack'];
+    if (/breakfast/i.test(group)) return ['breakfast'];
+    return /^(Donuts|Timbits|Baked goods|Sides|Soups)/.test(group) ? ['snack'] : MAIN;
+  }
   if (/^Breakfast/.test(group) || (place === 'jjbean' && group === 'Meals' && /breakfast|parfait/i.test(name))) return /parfait/i.test(name) ? ['breakfast', 'snack'] : ['breakfast'];
   if (place === 'jjbean') return group === 'Meals' ? MAIN : group === 'Baking' && !SUGARY.test(name) ? ['breakfast', 'snack'] : ['snack'];
   if (place === 'dominos') return group === 'Chicken' ? MAIN : group === 'Sauce' ? [] : ['snack'];
