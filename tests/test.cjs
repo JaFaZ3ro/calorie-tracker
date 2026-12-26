@@ -529,6 +529,35 @@ async function otherRestaurants(t) {
   });
 }
 
+// Finished items from a restaurant's menu. Numbers are from page 16, 17, 19 and 20 of Domino's Canada guide.
+async function menus(t) {
+  const { page, url, seed, h1, tab, has, toast, shot } = t;
+  const press = (name) => page.getByRole('button', { name, exact: true }).click();
+  const find = async (text, name) => { await tab('Add Food'); await page.locator('[name=name]').fill(text); await page.locator('.results li').filter({ has: page.getByText(name, { exact: true }) }).click(); await h1(name); };
+  const portion = (label) => page.locator('select').selectOption({ label });
+  await seed();
+  await check('Domino’s: finds a pizza by the restaurant’s name and scales slices, offline', async () => {
+    await page.evaluate(() => navigator.serviceWorker.ready); await page.context().setOffline(true);
+    for (const typed of ['dominos hawaiian', 'domino\'s hawaiian', 'Domino’s hawaiian']) { await tab('Add Food'); await page.locator('[name=name]').fill(typed); await page.locator('.results li', { hasText: 'Domino’s Canada: Pizza' }).nth(3).waitFor(); assert.equal(await page.locator('.results li').count(), 4, typed); }
+    await shot('28-dominos-search');
+    await find('dominos hawaiian', 'Hawaiian pizza (medium, New York style)'); await has('255'); // 1 of the 2 slices listed at 510
+    await portion('Whole pizza (6 slices), 699 g'); await has('1,530'); await portion('1 slice (117 g)'); await page.locator('[name=count]').fill('3'); await has('765'); await shot('29-dominos-pizza');
+    await page.locator('form button[type=submit]').click(); await toast('Added'); await h1('Today'); await page.locator('.list').getByText('Domino’s Hawaiian pizza').click(); await has('Source: Domino’s Canada nutrition guide, August 2026');
+    await page.context().setOffline(false);
+  });
+  await check('Domino’s: sides, half orders, and a number that looks wrong', async () => {
+    await find('poutine bacon large', 'Poutine (bacon, large)'); await has('590'); await portion('Whole order (638 g)'); await has('1,180');
+    await find('hot wings', 'Hot wings'); await has('45'); await page.locator('[name=count]').fill('10'); await has('450');
+    await find('buffalo chicken pizza large', 'Buffalo chicken pizza (large, New York style)'); await has('This number looks wrong');
+  });
+  await check('Domino’s: goes into a meal from Pick a Restaurant', async () => {
+    await tab('Saved Meals'); await press('Create a meal'); await page.getByText('Build from a restaurant').click(); await h1('Pick a Restaurant'); await shot('30-restaurants');
+    await page.locator('.list').getByText('Domino’s', { exact: true }).click(); await h1('Add to Meal'); assert.equal(await page.locator('[name=name]').inputValue(), 'Domino’s');
+    await page.locator('.results li').first().click(); await press('Add to meal'); await h1('Create a Meal'); await has('Domino’s');
+    await tab('Add Food'); assert.equal(await page.locator('[name=name]').inputValue(), ''); // the name is only typed in once
+  });
+}
+
 async function iphone({ page, url, has }) {
   await check('iPhone browser shows the Home Screen note', async () => { await page.goto(url); await has('Add this to your Home Screen'); });
 }
@@ -538,7 +567,7 @@ async function iphone({ page, url, has }) {
   await Promise.all([
     files().catch(() => {}),
     part(browser, logging), part(browser, backups), part(browser, offlineAndUpdates), part(browser, install),
-    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, backAndMeals), part(browser, otherRestaurants),
+    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, menus),
     part(browser, iphone, 'iPhone 13'),
   ]);
   await browser.close();

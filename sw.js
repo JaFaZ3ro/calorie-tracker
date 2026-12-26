@@ -11,6 +11,7 @@ const FILES = [
   'js/foods.js',
   'data/foods.json',
   'data/restaurants.json',
+  'data/menus.json',
   'manifest.webmanifest',
   'fonts/atkinson-next.woff2',
   'icons/icon-192.png',

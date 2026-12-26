@@ -174,7 +174,7 @@ function foodName(name) {
 }
 
 const PAGE = 6;
-const look = { text: '', shown: PAGE, scroll: 0, keep: false }; // so going back returns to the same search
+const look = { open: '', text: '', shown: PAGE, scroll: 0, keep: false }; // so going back returns to the same search
 
 // Add Food and Edit Food. "where" is a date when logging, or the word meal when choosing foods for a saved meal.
 async function foodScreen(entry, where) {
@@ -182,7 +182,7 @@ async function foodScreen(entry, where) {
   let from = entry; // where the numbers came from: this entry, or an earlier one tapped under "Eaten before"
   const past = entry ? [] : recentFoods(await db.allEntries());
   const back = (day) => { location.hash = day === dayKey() ? '#today' : `#day/${day}`; };
-  if (!entry && !look.keep) Object.assign(look, { text: '', shown: PAGE, scroll: 0 });
+  if (!entry && !look.keep) Object.assign(look, { text: look.open, open: '', shown: PAGE, scroll: 0 });
   look.keep = false;
 
   const save = guard(async (event) => {
@@ -259,8 +259,8 @@ async function foodScreen(entry, where) {
         h('div', { class: 'chips' }, eaten.map((p) => h('button', { type: 'button', onclick: () => pick(p) }, p.name)))),
       ...places.map((s) => h('a', { class: 'btn', href: `#build/${s.id}/${where}` }, `Build a ${s.name} order`)),
       found.length > 0 && h('ul', { class: 'list days', 'aria-label': 'Foods found' }, found.slice(0, look.shown).map((f) => h('li', {}, h('a', { href: `#food/${f.id}/${where}` },
-        h('span', {}, foodName(f.name), h('div', { class: 'detail' }, f.from === 'subway' ? `Subway Canada: ${f.group}` : 'Health Canada')),
-        h('span', { class: 'cal num' }, whole(f.calories), h('small', {}, `per ${f.kind === 2 ? '6 inch' : f.per}`)))))),
+        h('span', {}, foodName(f.name), h('div', { class: 'detail' }, f.from === 'subway' ? `Subway Canada: ${f.group}` : f.place ? `${f.place} Canada: ${f.group}` : 'Health Canada')),
+        h('span', { class: 'cal num' }, whole(f.calories), h('small', {}, `per ${f.kind === 2 ? '6 inch' : f.per.split(' (')[0]}`)))))),
       left > 0 && h('button', { class: 'btn', type: 'button', onclick: () => { look.shown += PAGE * 4; showResults(); } }, `Show more (${whole(left)} left)`),
       foods && typed.length > 1 && !found.length && !places.length && h('p', { class: 'soft plainweight' }, 'No match in the food list. Try fewer or simpler words, or enter the numbers below.'),
       failed && h('p', { class: 'soft plainweight' }, 'The food list couldn’t be opened. Go online and reopen the app to search it. You can still enter the numbers below.'),
@@ -354,6 +354,7 @@ async function foodDetailScreen(id, where) {
     if (!count) return showError(form, 'count', 'Enter an amount above 0, like 1 or 1.5.');
     const item = { name: food.name, portion: portionText(chosen(), count), source: food.source, ...amountOf(food, chosen(), count) };
     if (food.from === 'subway') item.name = `Subway ${food.name} (${food.group.toLowerCase()})`;
+    if (food.place) item.name = `${food.place} ${food.name}`;
     if (where === 'meal') {
       draft ??= newDraft();
       draft.items.push(item);
@@ -383,7 +384,7 @@ async function foodDetailScreen(id, where) {
   show();
   const canBuild = sizeOfMenu(food);
   return [
-    h('div', { class: 'head' }, h('h1', { tabindex: -1, class: 'long' }, food.name), h('p', { class: 'soft' }, food.from === 'subway' ? `Subway ${food.group.toLowerCase()}` : food.group)),
+    h('div', { class: 'head' }, h('h1', { tabindex: -1, class: 'long' }, food.name), h('p', { class: 'soft' }, food.from === 'subway' ? `Subway ${food.group.toLowerCase()}` : food.place ? `${food.place} ${food.group.toLowerCase()}` : food.group)),
     canBuild && h('a', { class: 'btn', style: 'margin-bottom:1.25rem', href: `#build/${food.id}/${where}` }, food.recipe.length ? 'Customize ingredients' : 'Add extras'),
     form,
     h('div', { class: 'note published' }, h('b', {}, `Published numbers per ${food.per}`),
@@ -391,6 +392,7 @@ async function foodDetailScreen(id, where) {
       food.official && food.official !== food.name && h('p', {}, `Health Canada’s name: ${food.official}`),
       food.kind === 1 && h('p', {}, 'Subway says to double these for a footlong.'),
       food.note && h('p', {}, `${food.note.replace(/\.$/, '')}.`),
+      food.odd && h('p', {}, `This number looks wrong: it doesn’t fit ${food.place}’s other sizes. It is shown exactly as published, so treat it with care.`),
       food.limited && h('p', {}, 'Regional or limited time: not at every restaurant.'),
       h('p', {}, `Source: ${food.source}`)),
   ];
@@ -786,10 +788,15 @@ async function mealScreen() {
 
 const SUBWAY = { id: 'new', name: 'Subway', what: 'Subs, wraps and salads' }; // it has its own builder
 async function restaurantsScreen(where = 'meal') {
+  const [shops, list] = await Promise.all([loadShops(), loadFoods()]);
+  const places = [...new Set(list.all.map((f) => f.place).filter(Boolean))];
+  const line = (name, what, href, onclick) => h('li', {}, h('a', { href, onclick },
+    h('span', {}, h('span', { class: 'name' }, name), h('div', { class: 'detail' }, what)), h('span', { class: 'go', 'aria-hidden': 'true' })));
   return [
     h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Pick a Restaurant'), h('p', { class: 'soft' }, 'Then choose what goes in your order.')),
-    h('ul', { class: 'list days' }, [SUBWAY, ...await loadShops()].map((r) => h('li', {}, h('a', { href: `#build/${r.id}/${where}` },
-      h('span', {}, h('span', { class: 'name' }, r.name), h('div', { class: 'detail' }, r.what)), h('span', { class: 'go', 'aria-hidden': 'true' }))))),
+    h('ul', { class: 'list days' }, [SUBWAY, ...shops].map((r) => line(r.name, r.what, `#build/${r.id}/${where}`)),
+      places.map((place) => line(place, `${[...new Set(list.all.filter((f) => f.place === place && f.group !== 'Sauce').map((f) => f.group.toLowerCase()))].join(', ')}: pick from the menu`.replace(/^./, (c) => c.toUpperCase()),
+        `#add/${where}`, () => { look.open = place; }))), // opens the search with its name typed in
   ];
 }
 
@@ -859,6 +866,7 @@ async function settingsScreen() {
   showWorked();
 
   const shops = await loadShops().catch(() => []);
+  const menus = await loadFoods().then((list) => [...new Set(list.all.filter((f) => f.place).map((f) => f.source))], () => []);
   const picker = h('input', { type: 'file', accept: '.json,application/json', hidden: true, 'aria-label': 'Backup file' });
   picker.addEventListener('change', guard(async () => {
     const file = picker.files[0];
@@ -882,7 +890,7 @@ async function settingsScreen() {
       h('p', { class: 'soft' }, version ? `Version ${version}. Works offline and updates itself when you’re online.` : 'Open the app once while online so it can work offline.'),
       h('p', { class: 'soft' }, 'Everyday foods: Canadian Nutrient File, Health Canada, 2026, with the names reworded to be easier to read. This is not an official version and Health Canada does not endorse this app. The numbers are for reference, not medical advice.'),
       h('p', { class: 'soft' }, 'Subway items: Subway Canada nutrition PDF, October 2026. This app is not connected to Subway. Recipes can vary by restaurant.'),
-      h('p', { class: 'soft' }, `${shops.map((s) => s.source).join('. ')}. This app is not connected to them either.`)),
+      h('p', { class: 'soft' }, `${[...shops.map((s) => s.source), ...menus].join('. ')}. This app is not connected to them either.`)),
   ];
 }
 
