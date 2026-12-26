@@ -550,6 +550,12 @@ async function menus(t) {
     await find('hot wings', 'Hot wings'); await has('45'); await page.locator('[name=count]').fill('10'); await has('450');
     await find('buffalo chicken pizza large', 'Buffalo chicken pizza (large, New York style)'); await has('This number looks wrong');
   });
+  await check('JJ Bean: baking and sandwiches, with halves', async () => {
+    await find('jj bean zucchini', 'Chocolate chip zucchini muffin (vegan)'); await has('570'); await page.locator('[name=count]').fill('0.5'); await has('285'); await shot('31-jjbean');
+    await page.locator('form button[type=submit]').click(); await toast('Added'); await h1('Today'); await page.locator('.list').getByText('JJ Bean Chocolate chip zucchini').click(); await has('Source: JJ Bean nutrition sheet, October 13, 2026');
+    await find('tuna melt', 'Classic tuna melt sandwich (sourdough)'); await has('627');
+    await find('cruffin', 'Apple cinnamon cruffin'); await has('This number looks wrong');
+  });
   await check('Domino’s: goes into a meal from Pick a Restaurant', async () => {
     await tab('Saved Meals'); await press('Create a meal'); await page.getByText('Build from a restaurant').click(); await h1('Pick a Restaurant'); await shot('30-restaurants');
     await page.locator('.list').getByText('Domino’s', { exact: true }).click(); await h1('Add to Meal'); assert.equal(await page.locator('[name=name]').inputValue(), 'Domino’s');

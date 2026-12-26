@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Turns restaurants' own nutrition files for finished menu items into data/menus.json. Run only when a restaurant publishes new numbers.
 
-  python3 -I tools/build_menus.py DOMINOS_PDF data/menus.json
+  python3 -I tools/build_menus.py DOMINOS_PDF JJBEAN_PDF data/menus.json
 
 Numbers are copied exactly as published. Anything unexpected stops the script; nothing is guessed. Needs pdftotext (poppler).
 Where they come from:
   Domino's    cache.dominos.com/nolo/ca/en/<site version>/assets/build/market/CA/_en/pdf/Canadian-Nutrition-Guide-Final-Secure.pdf
               (the site version is in the page source of www.dominos.ca). Never use the American guide.
+  JJ Bean     cdn.shopify.com/s/files/1/0013/3696/7281/files/JJ_BEAN_NUTRITIONAL_INFORMATION_MASTER_-_2026-11-02.pdf
+              (jjbeancoffee.com has a robot check, so ask the owner for the link to a newer one)
 """
 import html, json, re, statistics, subprocess, sys
 
-dominos_pdf, out = sys.argv[1:3]
+dominos_pdf, jjbean_pdf, out = sys.argv[1:4]
 fail = lambda msg: sys.exit('STOPPED: ' + msg)
 num = lambda s: int(float(s)) if float(s).is_integer() else float(s)
 NUMBER = re.compile(r'\d+(?:\.\d+)?')
@@ -20,7 +22,8 @@ if 'August 2026' not in run('-l', '1', '-layout'): fail('this is not the August 
 def odd(cal, protein, carbs, fat):
     """True when a published row can't be right: its calories are far from what its protein, carbs and fat give."""
     worked = protein * 4 + carbs * 4 + fat * 9
-    return abs(cal - worked) > 30 and abs(cal - worked) > 0.3 * max(cal, worked)
+    gap, most = abs(cal - worked), max(cal, worked)
+    return (gap > 30 and gap > 0.3 * most) or (gap > 100 and gap > 0.2 * most)
 
 def read(page):
     """Rows of a page as [height, text left of the numbers, {column: number}], and all text as (height, words)."""
@@ -171,6 +174,62 @@ others(19, SIDES + AFTER, [(start, end)])  # pasta ingredients and the dips are 
 others(20, [('Regular French Fries', 'French fries (regular)', 'Fries and poutine', None), ('Large French Fries', 'French fries (large)', 'Fries and poutine', None)]
        + [(f'{a} Poutine', f'Poutine ({b}, {size})', 'Fries and poutine', None) for size in ('regular', 'large') for a, b in POUTINES])
 
-menus = [{'id': 'dominos', 'name': 'Domino’s', 'source': 'Domino’s Canada nutrition guide, August 2026', 'foods': FOODS}]
+dominos, FOODS, seen = FOODS, [], {}
+
+# ---- JJ Bean: one table; name in the sheet: (name in the app, what one of them is called) ----
+JJBEAN = {
+    'Banana Bread (Vegan)': ('Banana bread (vegan)', 'piece'), 'Banana Bread, Chocolate (Vegan)': ('Chocolate banana bread (vegan)', 'piece'), 'Bar, Power Puck Energy': ('Power Puck energy bar', 'bar'),
+    'Cinnamon Bun (no icing)': ('Cinnamon bun (no icing)', 'bun'), 'Cinnamon Bun (with icing)': ('Cinnamon bun (with icing)', 'bun'),
+    'Cookie, Chocolate Chunk': ('Chocolate chunk cookie', 'cookie'), 'Cookie, Double Chocolate Brownie (Vegan)': ('Double chocolate brownie cookie (vegan)', 'cookie'), 'Cookie, Ginger Molasses (Seasonal)': ('Ginger molasses cookie (seasonal)', 'cookie'),
+    'Cookie, Krispie Oatmeal Raisin': ('Krispie oatmeal raisin cookie', 'cookie'), 'Cookie, Matcha Mac': ('Matcha mac cookie', 'cookie'), 'Cookie, Maple Pecan (Vegan)': ('Maple pecan cookie (vegan)', 'cookie'), 'Cookie, Oatmeal Jammer': ('Oatmeal jammer cookie', 'cookie'),
+    'Cookie, Peanut Butter (Gluten-free Friendly)': ('Peanut butter cookie (gluten-free friendly)', 'cookie'), 'Cookie, Salted Caramel Crackle': ('Salted caramel crackle cookie', 'cookie'),
+    'Croissant': ('Croissant (plain)', 'croissant'), 'Croissant, Ham & Cheese': ('Ham & cheese croissant', 'croissant'), 'Croissant, Chocolate': ('Chocolate croissant', 'croissant'), 'Croissant, Double-baked Almond': ('Almond croissant (double-baked)', 'croissant'), 'Croissant, Everything': ('Everything croissant', 'croissant'),
+    'Cruffin, Apple Cinnamon': ('Apple cinnamon cruffin', 'cruffin'), 'Kouign Amann': ('Kouign amann', 'pastry'), 'Danish, Rhubarb': ('Rhubarb danish', 'danish'),
+    'Muffin, Bran, Good Morning Glory (Vegan)': ('Good Morning Glory bran muffin (vegan)', 'muffin'), 'Muffin, Chocolate Chip Zucchini (Vegan)': ('Chocolate chip zucchini muffin (vegan)', 'muffin'), 'Muffin, Pumpkin Apple (Vegan)': ('Pumpkin apple muffin (vegan)', 'muffin'),
+    'Muffin, Very Berry (Vegan)': ('Very berry muffin (vegan)', 'muffin'), 'Muffin, Jalepeño Cheddar': ('Jalapeño cheddar muffin', 'muffin'), 'Muffin, Oatmeal, Blueberry': ('Blueberry oatmeal muffin', 'muffin'), 'Muffin, Oatmeal, Cranberry': ('Cranberry oatmeal muffin', 'muffin'),
+    'Muffin, Oatmeal, Raspberry': ('Raspberry oatmeal muffin', 'muffin'), 'Muffin, Apple Cinnamon (Gluten Free Friendly)': ('Apple cinnamon muffin (gluten-free friendly)', 'muffin'), 'Muffin, Lemon Poppy (Gluten Free Friendly)': ('Lemon poppy muffin (gluten-free friendly)', 'muffin'),
+    'Muffin, Raspberry Almond (Gluten Free friendly)': ('Raspberry almond muffin (gluten-free friendly)', 'muffin'),
+    'Scone, Blueberry': ('Blueberry scone', 'scone'), 'Scone, Cheddar Chive': ('Cheddar chive scone', 'scone'), 'Scone, Pumpkin Pecan (Vegan)': ('Pumpkin pecan scone (vegan)', 'scone'), 'Scone, Blackberry Earl Grey (Vegan)': ('Blackberry Earl Grey scone (vegan)', 'scone'),
+    'Scone, Tropical (Vegan)': ('Tropical scone (vegan)', 'scone'), 'Scone, Maple Glazed Cranberry (Vegan)': ('Cranberry scone (maple glazed, vegan)', 'scone'),
+    'Granola, Honey Nut': ('Honey nut granola', 'serving'), 'Granola, Pumpkin Seed Flax (Vegan)': ('Pumpkin seed flax granola (vegan)', 'serving'),
+    'Glazed': ('Glazed donut (plain)', 'donut'), 'Glazed, Chocolate Sprinkles': ('Chocolate sprinkles donut (glazed)', 'donut'), 'Glazed, Mango Passion Fruit': ('Mango passion fruit donut (glazed)', 'donut'), 'Glazed, Maple Walnut': ('Maple walnut donut (glazed)', 'donut'),
+    'Glazed, Pistachio': ('Pistachio donut (glazed)', 'donut'), 'Glazed, Raspberry Sprinkles': ('Raspberry sprinkles donut (glazed)', 'donut'), 'Filled, Boston Cream': ('Boston cream donut (filled)', 'donut'), 'Filled, Coconut Cream': ('Coconut cream donut (filled)', 'donut'),
+    'Filled, Coffee Crunch': ('Coffee crunch donut (filled)', 'donut'), 'Filled, Lemon Cream': ('Lemon cream donut (filled)', 'donut'), 'Filled, Passion Fruit Curd': ('Passion fruit curd donut (filled)', 'donut'), 'Filled, Raspberry Jelly': ('Raspberry jelly donut (filled)', 'donut'),
+    'Fritter, Apple': ('Apple fritter', 'fritter'), 'Fritter, Strawberry': ('Strawberry fritter', 'fritter'), 'Donut Bread Pudding': ('Donut bread pudding', 'piece'), 'GF, Triple Chocolate': ('Triple chocolate donut (gluten free)', 'donut'),
+    'Sandwich, Breakfast, Ham & Cheese Frittata (GF friendly)': ('Ham & cheese frittata breakfast sandwich (gluten-free friendly)', 'sandwich'), 'Sandwich, Breakfast, Bacon & Egg': ('Bacon & egg breakfast sandwich', 'sandwich'),
+    'Sandwich, Breakfast, Cheddar Tomato & Egg (Vegetarian)': ('Cheddar, tomato & egg breakfast sandwich (vegetarian)', 'sandwich'), 'Sandwich, Breakfast, Classic (Ham & Cheese)': ('Classic breakfast sandwich (ham & cheese)', 'sandwich'),
+    'Sandwich, Sourdough, Cajun Chicken': ('Cajun chicken sandwich (sourdough)', 'sandwich'), 'Sandwich, Sourdough, Grilled Cheese (Vegetarian)': ('Grilled cheese sandwich (sourdough, vegetarian)', 'sandwich'), 'Sandwich, Sourdough, Classic Tuna Melt': ('Classic tuna melt sandwich (sourdough)', 'sandwich'),
+    'Sandwich, Croissant, Egg Salad': ('Egg salad sandwich (croissant)', 'sandwich'), 'Wrap, Breakfast, Ranchero (Vegetarian)': ('Ranchero breakfast wrap (vegetarian)', 'wrap'), 'Wrap, Breakfast, Turkey Chorizo': ('Turkey chorizo breakfast wrap', 'wrap'),
+    'Wrap, Breakfast, Umami Mushroom (Vegan)': ('Umami mushroom breakfast wrap (vegan)', 'wrap'), 'Wrap, Southwest Roast Chicken': ('Southwest roast chicken wrap', 'wrap'),
+    'Honey Nut Granola & Vanilla Yogurt Parfait': ('Parfait (honey nut granola & vanilla yogurt)', 'parfait'), 'Pumpkin Seed Granola & Vanilla Yoggu! Parfait': ('Parfait (pumpkin seed granola & vanilla Yoggu!)', 'parfait'),
+}
+sheet = lambda mode: subprocess.run(['pdftotext', mode, jjbean_pdf, '-'], capture_output=True, text=True, check=True).stdout
+if sheet('-layout').count('Updated 2026/10/13') != 2: fail('this is not the October 13, 2026 JJ Bean sheet; read the new one, then update the date here')
+HEADINGS = ['Serving Size (g)', 'Calories (kcal)', 'Total Fat (g)', 'Saturated Fat (g)', 'Cholesterol (mg)', 'Sodium (mg)', 'Carbohydrate (g)', 'Dietary Fibre (g)', 'Sugars (g)', 'Protein (g)', 'Vitamin A', 'Vitamin C', 'Calcium', 'Iron']
+heads = [l for l in sheet('-layout').splitlines() if 'Serving Size' in l]
+if not heads or any([l.find(x) for x in HEADINGS] != sorted(l.find(x) for x in HEADINGS) or any(x not in l for x in HEADINGS) for l in heads): fail('the JJ Bean columns moved')
+def jj_rows(text):
+    group, rows = None, []
+    for line in text.splitlines():
+        line = ' '.join(line.split())
+        m = re.fullmatch(r'(.+?)((?: <?\d+(?:\.\d+)?){14})', line)
+        if line in ('Baking', 'Donuts', 'Meals'): group = line
+        elif m: rows.append((group, m.group(1), tuple(m.group(2).split())))
+        elif len(re.findall(r'\d+', line)) > 6: fail(f'a JJ Bean row could not be read: {line}')
+    return rows
+rows = jj_rows(sheet('-layout'))
+if sorted(r[1:] for r in rows) != sorted(r[1:] for r in jj_rows(sheet('-raw'))): fail('the two readings of the JJ Bean sheet disagree')
+if sorted(r[1] for r in rows) != sorted(JJBEAN): fail(f'JJ Bean items changed: {sorted(set(r[1] for r in rows) ^ set(JJBEAN))}')
+for group, raw, v in rows:
+    if any('<' in v[i] for i in (0, 1, 2, 6, 9)): fail(f'“under” value for {raw}')
+    name, unit = JJBEAN[raw]
+    if unit in ('donut', 'fritter'): group = 'Donuts'  # the second page repeats the Baking heading above the rest of the donuts
+    if raw == 'Donut Bread Pudding': group = 'Donuts'
+    # Columns: weight, calories, fat, saturated, cholesterol, sodium, carbs, fibre, sugar, protein, then vitamins
+    add(name, group, [[f'1 {unit}', 1]], f'1 {unit}', tuple(num(v[i]) for i in (0, 1, 9, 6, 2)))
+jjbean = FOODS
+
+menus = [{'id': 'dominos', 'name': 'Domino’s', 'source': 'Domino’s Canada nutrition guide, August 2026', 'foods': dominos},
+         {'id': 'jjbean', 'name': 'JJ Bean', 'source': 'JJ Bean nutrition sheet, October 13, 2026', 'foods': jjbean}]
 with open(out, 'w', encoding='utf-8') as f: json.dump(menus, f, ensure_ascii=False, separators=(',', ':'))
-print(f'Domino’s: {len(FOODS)} items. Numbers that look wrong: ' + ', '.join(f[0] for f in FOODS if f[10]))
+for m in menus: print(f"{m['name']}: {len(m['foods'])} items. Numbers that look wrong: " + (', '.join(f[0] for f in m['foods'] if f[10]) or 'none'))

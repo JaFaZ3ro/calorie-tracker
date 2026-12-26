@@ -29,8 +29,8 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - Subway builder: choose size, bread, protein, cheese, veggies and sauces, each from half to triple. From scratch it adds up Subway's published ingredient numbers. From a menu item it uses Subway's number for that item, plus or minus the changes. Footlong doubles everything; a salad doubles only the sauce and already includes its vegetables, as the PDF says.
 - Subway does not publish recipes. `tools/build_foods.py` keeps a recipe only when its ingredients add up to the published item. Items without one take extras only; never guess what is in them.
 - Other restaurants (Chipotle, barBURRITO, Pita Pit) are in `data/restaurants.json`, made only by `tools/build_restaurants.py`; its top lists the source files. An order is the sum of the published ingredients. The script stops if a file changed, so read the new one before updating the dates in it.
-- Finished menu items (Domino's Canada) are in `data/menus.json`, made only by `tools/build_menus.py`, and turn up in the Food box search. Never use the American Domino's guide. Its dips are left out because it only gives a range, and its loose toppings are not used.
-- JJ Bean's site has a robot check, so its numbers can't be downloaded. Copies on other sites are from 2015: don't use them. If the owner supplies the current sheet, add it to `tools/build_menus.py`.
+- Finished menu items (Domino's Canada and JJ Bean) are in `data/menus.json`, made only by `tools/build_menus.py`, and turn up in the Food box search. Never use the American Domino's guide. Its dips are left out because it only gives a range, and its loose toppings are not used.
+- JJ Bean's site has a robot check, so ask the owner for the link to a newer sheet (now the one updated October 13, 2026). It has no drinks. Copies on other sites are from 2015: don't use them.
 - If a restaurant's own numbers for an ingredient don't add up, copy them as published and let the script flag them ("This number looks wrong"). Leave out only the impossible ones, and say so in the restaurant's `notes`. Never correct them.
 - Pizza Pizza publishes only finished pizzas, and Harvey's site refuses automated visits, so they are not included.
 - Always show the source on foods, on logged entries and on meal items. If the owner changes the numbers, the source says so.
@@ -46,7 +46,7 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 
 ## Testing
 - Run `node tests/test.cjs` before every commit (needs Playwright with Chromium). Add a folder name to save screenshots: `node tests/test.cjs /tmp/shots`. Look at them after visual changes.
-- It runs at phone size under `/calorie-tracker/` and covers offline use, updates, backups, the food list, the Subway builder, the other restaurants, Domino's, the back arrow, saved meals, and updating from version 1 with food already logged. Keep its parts independent so they run side by side.
+- It runs at phone size under `/calorie-tracker/` and covers offline use, updates, backups, the food list, the Subway builder, the other restaurants, Domino's and JJ Bean, the back arrow, saved meals, and updating from version 1 with food already logged. Keep its parts independent so they run side by side.
 - It uses Chromium only. iPhone behaviour (share sheet for export, Home Screen install) has to be checked on a real phone.
 
 ## Files

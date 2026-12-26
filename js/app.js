@@ -392,7 +392,7 @@ async function foodDetailScreen(id, where) {
       food.official && food.official !== food.name && h('p', {}, `Health Canada’s name: ${food.official}`),
       food.kind === 1 && h('p', {}, 'Subway says to double these for a footlong.'),
       food.note && h('p', {}, `${food.note.replace(/\.$/, '')}.`),
-      food.odd && h('p', {}, `This number looks wrong: it doesn’t fit ${food.place}’s other sizes. It is shown exactly as published, so treat it with care.`),
+      food.odd && h('p', {}, `This number looks wrong: it doesn’t fit with ${food.place}’s other numbers. It is shown exactly as published, so treat it with care.`),
       food.limited && h('p', {}, 'Regional or limited time: not at every restaurant.'),
       h('p', {}, `Source: ${food.source}`)),
   ];

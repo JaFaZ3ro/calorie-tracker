@@ -15,3 +15,4 @@ Use Settings, Export Backup now and then. If you delete the app or lose the phon
 - **Subway items:** Subway Canada nutrition PDF, October 2026. This app is not connected to Subway.
 - **Chipotle, barBURRITO and Pita Pit:** their own published ingredient numbers, added up. This app is not connected to them.
 - **Domino’s items:** Domino’s Canada nutrition guide, August 2026. This app is not connected to Domino’s.
+- **JJ Bean items:** JJ Bean nutrition sheet, October 13, 2026. This app is not connected to JJ Bean.
