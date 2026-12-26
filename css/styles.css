@@ -246,6 +246,11 @@ section a { color: var(--link); font-weight: 600; }
 .eaten b, .eaten .detail { display: block; }
 .eaten[hidden], .rough[hidden] { display: none; }
 .eaten .stepper { gap: .5rem; }
+.rough p + p { margin-top: .5rem; }
+.menu, .plainweight + .days { margin-top: .75rem; }
+.menu li a { flex: 1; display: flex; align-items: center; gap: .75rem; min-height: 3rem; padding: .5rem 0; color: var(--ink); text-decoration: none; }
+.menu li a > span:first-child { flex: 1; min-width: 0; }
+.menu .name { font-weight: 550; }
 .rough { margin-top: .75rem; font-size: .9375rem; font-weight: 400; }
 .pick button {
   flex: 1 1 auto; min-height: 2.75rem; padding: .25rem .75rem; border: 1.5px solid var(--edge); border-radius: .625rem;

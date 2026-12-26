@@ -557,7 +557,7 @@ async function backAndMeals(t) {
     await tab('Add Food'); assert.equal(await page.getByText('Build your own Subway').count(), 0); await press('Create a meal'); await h1('Create a Meal');
     await back(); await h1('Add Food'); await press('Create a meal'); // nothing was in it, so nothing is unfinished
     await link('Build from a restaurant'); await h1('Pick a Restaurant'); await shot('23-restaurants'); await back(); await h1('Create a Meal');
-    await link('Build from a restaurant'); await page.locator('.list').getByText('Subway').click(); await h1('Build Your Subway');
+    await link('Build from a restaurant'); await page.locator('.list').getByText('Subway').click(); await h1('Subway'); await link('Start from scratch'); await h1('Build Your Subway');
     const open = () => page.locator('.groups details[open] summary b').allInnerTexts(); const sauces = page.locator('summary', { hasText: 'Sauces' });
     await page.locator('summary', { hasText: 'Veggies' }).click(); await sauces.scrollIntoViewIfNeeded(); const y = (await sauces.boundingBox()).y; await sauces.click(); assert.deepEqual(await open(), ['Sauces']);
     assert(Math.abs((await sauces.boundingBox()).y - y) < 2, 'the heading moved'); await sauces.click(); assert.deepEqual(await open(), []);
@@ -573,16 +573,64 @@ async function backAndMeals(t) {
 }
 
 // Totals worked out by hand from each restaurant's published numbers.
+async function templates(t) {
+  const { page, url, seed, h1, tab, has, toast, shot, noSideways } = t;
+  const press = (name) => page.getByRole('button', { name, exact: true }).click();
+  const open = (name) => page.locator('summary').filter({ has: page.locator('b').getByText(name, { exact: true }) }).click();
+  const part = (name) => page.locator('details[open] .part').filter({ has: page.getByText(name, { exact: true }) }).click();
+  const sum = async (text) => { try { await page.locator('.sum', { hasText: text }).waitFor(); } catch { assert.equal(await page.locator('.sum').innerText(), text); } };
+  await seed();
+  // The restaurants' own numbers for finished items, plus or minus the ingredients changed.
+  await check('starts a pizza from the Domino’s menu, changes it, and keeps it through a backup', async () => {
+    const eaten = (text) => page.locator('.eaten', { hasText: text }).waitFor();
+    const lines = (text) => page.locator('.rough', { hasText: text }).waitFor();
+    const pressed = () => page.locator('.picks [aria-pressed=true]').allInnerTexts();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await tab('Add Food'); await page.locator('[name=name]').fill('dominos'); await page.getByText('Build a Domino’s order').click(); await h1('Domino’s'); await noSideways(); await t.noCuts('Start'); await shot('35-start');
+    await open('Pizza'); assert.equal(await page.locator('details[open] li').count(), 18); await has('Ham, pineapple'); await shot('36-start-pizza');
+    await page.getByText('Hawaiian pizza').click(); await h1('Hawaiian pizza'); assert.deepEqual(await pressed(), ['Medium', 'New York style']); await eaten('1 of 6 slices'); await sum('255 calories'); await sum('Protein 15, Carbs 27, Fat 9.5'); // 510 for 2 slices
+    await lines('This is Domino’s own number for the finished item'); assert.equal(await page.getByText('’s’s').count(), 0); await noSideways(); await shot('37-template');
+    await open('Toppings'); await part('Ham'); await sum('240 calories'); await part('Pineapple'); await sum('230 calories'); await part('Pineapple'); await part('Pepperoni'); await press('One slice more'); // 255 - 15 + 40, twice
+    await sum('560 calories'); await press('One slice less'); await part('Pepperoni'); await part('Ham'); await sum('255 calories');
+    await press('Stuffed'); await sum('340 calories'); await lines('Also in it: pizza sauce'); assert.equal(await page.locator('.toast', { hasText: 'Pizza sauce' }).count(), 0);
+    await press('Hand tossed'); await sum('190 calories'); await lines('its ingredients are added up'); // 110 + 10 + 50 + 10 + 10
+    await press('New York style'); await part('Ham'); await sum('240 calories'); await press('Add food'); await h1('Today');
+    await page.locator('.list').getByText('Domino’s Hawaiian pizza (medium New York style, your way)').click(); await has('August 2026, plus or minus your changes');
+    await page.getByText('Change ingredients').click(); await h1('Hawaiian pizza'); await sum('240 calories'); await open('Toppings'); await part('Ham'); await sum('255 calories'); await press('Save changes'); await h1('Today'); await page.locator('.list').getByText('Domino’s Hawaiian pizza (medium New York style)').waitFor();
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]);
+    const b = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); const e = b.entries.find((x) => x.name.includes('Hawaiian')); assert.equal(e.build.menu, 'Hawaiian pizza');
+    b.entries = [{ ...e, id: 'again1', name: 'Hawaiian again' }]; await t.imp(b); await toast('1 added');
+    await tab('Today'); await page.locator('.list').getByText('Hawaiian again').click(); await page.getByText('Change ingredients').click(); await h1('Hawaiian pizza'); await sum('255 calories'); await press('Stuffed'); await sum('340 calories');
+  });
+  await check('starts from a finished pizza found in the search, and from a pasta', async () => {
+    await tab('Add Food'); await page.locator('[name=name]').fill('dominos donair stuffed'); await page.locator('.results li').first().click(); await h1('Donair pizza (medium, stuffed crust)'); await page.getByText('Customize ingredients').click(); await h1('Donair pizza'); await sum('430 calories');
+    await page.locator('.back').click(); await h1('Donair pizza (medium, stuffed crust)');
+    await page.goto(url + '#start/dominos'); await h1('Domino’s'); await open('Pasta'); await page.getByText('Chicken alfredo pasta').click(); await sum('570 calories'); await open('Toppings'); await part('Chicken'); await sum('500 calories'); // 570 - 70
+    await page.locator('.back').click(); await h1('Domino’s'); await page.locator('.back').click(); await h1('Add Food');
+    await page.goto(url + '#start/dominos'); await h1('Domino’s'); await open('Pasta'); await page.getByText('Creamy 5-cheese').click(); await page.locator('.rough', { hasText: 'Also in it: pizza cheese, cheddar' }).waitFor(); await sum('820 calories');
+  });
+  await check('starts from the menus of Chipotle, Pita Pit and Subway; barBURRITO has none', async () => {
+    const pick = async (shop, item) => { await page.goto(url + '#today'); await h1('Today'); await page.goto(url + '#restaurants'); await h1('Pick a Restaurant'); await page.locator('.list').getByText(shop, { exact: true }).click(); await h1(shop); await page.locator('.list, .menu').getByText(item, { exact: true }).click(); await h1(item); };
+    await pick('Chipotle', 'Double High Protein Burrito'); await sum('830 calories'); await sum('Protein 80'); await open('Protein'); await press('Less Chicken'); await sum('740 calories'); // Chipotle says 840 and 79; one and a half times the chicken is 90 less
+    await pick('Pita Pit', 'Chicken Bruschetta'); await sum('910 calories'); await open('Toppings'); await part('Feta cheese'); await sum('780 calories'); await part('Feta cheese'); await press('Small pita'); await sum('530 calories'); await press('Large bowl'); await sum('760 calories'); await open('Rice'); await part('Rice'); await sum('1,030 calories'); await shot('38-pitapit-template');
+    await press('Add to meal'); await h1('Create a Meal'); await has('Pita Pit Chicken Bruschetta (large bowl, your way)');
+    await pick('Pita Pit', 'Zesty Chicken & Bacon'); await page.locator('.rough', { hasText: 'garlic plus seasoning' }).waitFor();
+    await page.goto(url + '#restaurants'); await h1('Pick a Restaurant'); await page.locator('.list').getByText('Subway', { exact: true }).click(); await h1('Subway'); await open('Classic sub'); await page.locator('details[open]').getByText('Black Forest Ham', { exact: true }).click(); await h1('Black Forest Ham'); await sum('430 calories'); await page.locator('.back').click(); await h1('Subway');
+    await page.goto(url + '#restaurants'); await h1('Pick a Restaurant'); await page.locator('.list').getByText('barBURRITO', { exact: true }).click(); await h1('Build Your barBURRITO'); await has('doesn’t publish what goes in its menu items');
+    await page.setViewportSize({ width: 320, height: 568 }); for (const id of ['dominos', 'subway', 'chipotle', 'pitapit']) { await page.goto(url + `#start/${id}`); await page.getByText('Start from scratch').waitFor(); for (const s of await page.locator('.menu summary').all()) { await s.click(); await noSideways(); } await noSideways(); await t.noCuts(id); }
+  });
+}
 async function otherRestaurants(t) {
   const { page, url, seed, h1, tab, has, toast, shot, noSideways } = t;
   const press = (name) => page.getByRole('button', { name, exact: true }).click();
   const open = (name) => page.locator('summary').filter({ has: page.locator('b').getByText(name, { exact: true }) }).click();
   const part = (name) => page.locator('details[open] .part').filter({ has: page.getByText(name, { exact: true }) }).click();
   const sum = async (text) => { try { await page.locator('.sum', { hasText: text }).waitFor(); } catch { assert.equal(await page.locator('.sum').innerText(), text); } };
-  const start = async (name, title) => { await page.goto(url + '#today'); await h1('Today'); await page.goto(url + '#restaurants'); await h1('Pick a Restaurant'); await page.locator('.list').getByText(name, { exact: true }).click(); await h1(title); };
+  const scratch = async (name, title) => { await h1(name); await page.getByText('Start from scratch').click(); await h1(title); };
+  const start = async (name, title) => { await page.goto(url + '#today'); await h1('Today'); await page.goto(url + '#restaurants'); await h1('Pick a Restaurant'); await page.locator('.list').getByText(name, { exact: true }).click(); if (name === 'barBURRITO') await h1(title); else await scratch(name, title); };
   await seed();
   await check('Chipotle: burrito, bowl and tacos add up, and can be changed after logging', async () => {
-    await tab('Add Food'); await page.locator('[name=name]').fill('chipotle'); await page.getByText('Build a Chipotle order').click(); await h1('Build Your Chipotle');
+    await tab('Add Food'); await page.locator('[name=name]').fill('chipotle'); await page.getByText('Build a Chipotle order').click(); await scratch('Chipotle', 'Build Your Chipotle');
     await press('Add food'); await toast('Choose at least one thing');
     await open('Protein'); await part('Chicken'); await open('Rice'); await part('White rice (cilantro-lime)'); await open('Beans'); await part('Black beans'); await open('Toppings'); await part('Cheese'); await part('Guacamole');
     await sum('1,170 calories'); await sum('60.5'); await sum('120'); await sum('51.5'); await shot('25-chipotle');
@@ -614,7 +662,7 @@ async function otherRestaurants(t) {
     const pressed = () => page.locator('.picks [aria-pressed=true]').allInnerTexts();
     const row = (name) => page.locator('details[open] li').filter({ has: page.getByText(name, { exact: true }) });
     await page.setViewportSize({ width: 390, height: 844 });
-    await tab('Add Food'); await page.locator('[name=name]').fill('dominos'); await page.getByText('Build a Domino’s order').click(); await h1('Build Your Domino’s');
+    await tab('Add Food'); await page.locator('[name=name]').fill('dominos'); await page.getByText('Build a Domino’s order').click(); await scratch('Domino’s', 'Build Your Domino’s');
     assert.deepEqual(await pressed(), ['Medium', 'Hand tossed']); await eaten('1 of 8 slices'); await sum('200 calories'); // 110 + 10 + 80
     await press('Pan'); await sum('285 calories'); // cheese alone: 190 + 5 + 90
     await open('Toppings'); await part('Pepperoni'); await sum('305 calories'); await sum('12'); await sum('28'); await sum('15.5'); // less cheese under a topping: 190 + 5 + 80 + 30
@@ -672,8 +720,10 @@ async function menus(t) {
   });
   await check('Domino’s: goes into a meal from Pick a Restaurant', async () => {
     await tab('Saved Meals'); await press('Create a meal'); await page.getByText('Build from a restaurant').click(); await h1('Pick a Restaurant'); await shot('30-restaurants');
-    await page.locator('.list').getByText('Domino’s menu', { exact: true }).click(); await h1('Add to Meal'); assert.equal(await page.locator('[name=name]').inputValue(), 'Domino’s');
-    await page.locator('.results li').first().click(); await press('Add to meal'); await h1('Create a Meal'); await has('Domino’s');
+    await page.locator('.list').getByText('Domino’s', { exact: true }).count().then((n) => assert.equal(n, 1)); // one row for all of it
+    await page.locator('.list').getByText('Domino’s', { exact: true }).click(); await h1('Domino’s'); await page.locator('summary', { hasText: 'Chicken' }).click(); await page.getByText('Hot wings').click(); await h1('Hot wings');
+    await page.locator('.back').click(); await h1('Domino’s'); await page.locator('summary', { hasText: 'Chicken' }).click(); await page.getByText('Hot wings').click(); await press('Add to meal'); await h1('Create a Meal'); await has('Domino’s Hot wings');
+    await page.getByText('Build from a restaurant').click(); await page.locator('.list').getByText('JJ Bean', { exact: true }).click(); await h1('Add to Meal'); assert.equal(await page.locator('[name=name]').inputValue(), 'JJ Bean');
     await tab('Add Food'); assert.equal(await page.locator('[name=name]').inputValue(), ''); // the name is only typed in once
   });
 }
@@ -845,7 +895,7 @@ async function iphone({ page, url, has }) {
   await Promise.all([
     files().catch(() => {}),
     part(browser, logging), part(browser, backups), part(browser, offlineAndUpdates), part(browser, install),
-    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, upgradeFromVersion5), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, menus), part(browser, look), part(browser, labelNumbers), part(withCamera, scanning),
+    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, upgradeFromVersion5), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, templates), part(browser, menus), part(browser, look), part(browser, labelNumbers), part(withCamera, scanning),
     part(browser, iphone, 'iPhone 13'),
   ]);
   await browser.close(); await withCamera.close(); fs.rmSync(films, { recursive: true });

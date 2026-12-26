@@ -151,12 +151,11 @@ def build_your_own(dominos_pdf, fail, part):
         for k, (_, _, alone) in spec.items():
             if alone: parts[-1][2][k].append(alone)
     return {
-        'id': 'dominos', 'name': 'Domino’s', 'what': 'Pizza and pasta', 'source': 'Domino’s Canada nutrition guide, August 2026',
+        'id': 'dominos', 'name': 'Domino’s', 'what': 'Pizza, pasta, chicken, bread, fries and dessert', 'source': 'Domino’s Canada nutrition guide, August 2026',
         'sizes': sizes, 'first': 'mediumhand', 'usual': ['Sauce|Pizza sauce', 'Cheese|Regular cheese'], 'main': 'Toppings', 'groups': groups,
         'many': 'Domino’s gives numbers for one topping. It says they change when you add more, but not by how much, so this total is rougher.',
         'notes': [
             'With other toppings on, Domino’s uses less cheese. The app switches to those numbers for you.',
-            'For a pizza on their menu, like Hawaiian, search for it in Add Food instead. Those numbers are for the finished pizza.',
             'Extra large hand tossed has fewer toppings here. Domino’s guide prints 12 of them, like ham and chicken, beside another topping’s numbers.',
             'Pizza sauce on stuffed crust, bacon on medium New York style, and parmesan-asiago on a personal pizza are left out because their numbers are garbled in the guide. Marinara is a close match for the sauce.',
             'Donair and green olives are only at some Domino’s. Dips are left out because the guide only gives a range.'],

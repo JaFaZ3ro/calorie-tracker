@@ -2,7 +2,7 @@ import * as db from './db.js';
 import {
   loadFoods, searchFoods, portionsOf, amountOf, portionText,
   SIZES, PART_GROUPS, LEVELS, SALAD_BASE, WRAP_BREAD, ITALIAN, sizeOfMenu, partsIn, recipeParts, totalOfBuild, howMuch, describeBuild,
-  scannedFood, isShop, loadShops, helping, looksWrong, eatenText, isAlone, totalOfOrder, describeOrder, plain,
+  scannedFood, isShop, loadShops, helping, looksWrong, eatenText, startOf, usualParts, totalOfOrder, describeOrder, plain,
 } from './foods.js';
 import { tidyCode, typedCode, startCamera, stopCamera, askOpenFoodFacts, isComplete, labelStart, fromLabel, scannedPortions } from './barcode.js';
 
@@ -57,6 +57,8 @@ const grams = (n) => n.toLocaleString(undefined, { maximumFractionDigits: 1 });
 const add = (entries, key) => entries.reduce((sum, e) => sum + (e[key] ?? 0), 0);
 const totalsOf = (entries) => Object.fromEntries(NUMBERS.map((k) => [k, add(entries, k)]));
 
+const owner = (name) => (name.endsWith('’s') ? name : `${name}’s`); // Pita Pit’s, but not Domino’s’s
+const small = (name) => name.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()); // Ham becomes ham, BBQ sauce stays
 const pad = (n) => String(n).padStart(2, '0');
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const toDate = (key) => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d); };
@@ -288,7 +290,7 @@ async function foodScreen(entry, where) {
       typed.length < 2 && scanButton(where),
       eaten.length > 0 && h('div', { class: 'past' }, h('small', { class: 'soft' }, 'Eaten before'),
         eaten.map((p) => h('button', { type: 'button', onclick: () => pick(p) }, h('span', { class: 'name' }, p.name), h('span', { class: 'cal' }, whole(p.calories))))),
-      ...places.map((s) => h('a', { class: 'btn', href: `#build/${s.id}/${where}` }, `Build a ${s.name} order`)),
+      ...places.map((s) => h('a', { class: 'btn', href: orderFrom(s, where) }, `Build a ${s.name} order`)),
       found.length > 0 && h('ul', { class: 'list days', 'aria-label': 'Foods found' }, found.slice(0, look.shown).map((f) => h('li', {}, h('a', { href: `#food/${f.id}/${where}` },
         h('span', {}, foodName(f.name), h('div', { class: 'detail' }, f.from === 'scanned' ? 'Scanned by you' : f.from === 'subway' ? `Subway Canada: ${f.group}` : f.place ? `${f.place} Canada: ${f.group}` : 'Health Canada')),
         h('span', { class: 'cal' }, whole(f.calories), h('small', {}, `per ${f.kind === 2 ? '6 inch' : f.per.split(' (')[0]}`)))))),
@@ -416,16 +418,18 @@ async function foodDetailScreen(id, where) {
   relabel();
   show();
   const canBuild = sizeOfMenu(food);
+  const template = food.place && (await loadShops()).flatMap((s) => (s.name === food.place ? s.menu.map((m, i) => [s.id, i, Object.keys(m.foods).find((k) => m.foods[k] === food.name)]) : [])).find(([, , size]) => size);
   return [
     h('div', { class: 'head' }, h('h1', { tabindex: -1 }, food.name), h('p', { class: 'soft' }, food.from === 'subway' ? `Subway ${food.group.toLowerCase()}` : food.place ? `${food.place} ${food.group.toLowerCase()}` : food.group)),
     canBuild && h('a', { class: 'btn', style: 'margin-bottom:1rem', href: `#build/${food.id}/${where}` }, food.recipe.length ? 'Customize ingredients' : 'Add extras'),
+    template && h('a', { class: 'btn', style: 'margin-bottom:1rem', href: `#build/${template.join('~')}/${where}` }, 'Customize ingredients'),
     form,
     food.from === 'scanned' ? scannedNote(food, where) : h('div', { class: 'note published' }, h('b', {}, `Published numbers per ${food.per}`),
       h('p', {}, `${food.calories} calories, protein ${food.protein} g, carbs ${food.carbs} g, fat ${food.fat} g`),
       food.official && food.official !== food.name && h('p', {}, `Health Canada’s name: ${food.official}`),
       food.kind === 1 && h('p', {}, 'Subway says to double these for a footlong.'),
       food.note && h('p', {}, `${food.note.replace(/\.$/, '')}.`),
-      food.odd && h('p', {}, `This number looks wrong: it doesn’t fit with ${food.place}’s other numbers. It is shown exactly as published, so treat it with care.`),
+      food.odd && h('p', {}, `This number looks wrong: it doesn’t fit with ${owner(food.place)} other numbers. It is shown exactly as published, so treat it with care.`),
       food.limited && h('p', {}, 'Regional or limited time: not at every restaurant.'),
       h('p', {}, `Source: ${food.source}`)),
   ];
@@ -650,7 +654,8 @@ async function buildScreen(start, target) {
   const itemAt = start === 'item' ? Number(target) : -1;
   const old = editing ?? draft?.items[itemAt];
   const where = start === 'edit' || start === 'item' ? null : whereTo(target);
-  if (isShop(old?.build?.shop ?? start)) return shopScreen(old?.build?.shop ?? start, { start, where, itemAt, editing, old });
+  const [shopId, item, itemSize] = start.split('~'); // chipotle, or chipotle~2 for the third item on its menu, or dominos~2~mediumstuffed
+  if (isShop(old?.build?.shop ?? shopId)) return shopScreen(old?.build?.shop ?? shopId, { start, where, itemAt, editing, old, item, itemSize });
 
   let build;
   if (old?.build) {
@@ -751,8 +756,13 @@ async function shopScreen(id, from) {
   const shop = (await loadShops()).find((s) => s.id === id);
   const { old } = from;
   if (!shop) return old ? goneScreen('That restaurant') : restaurantsScreen(from.where);
-  const order = old?.build ? structuredClone(old.build) : { shop: id, size: shop.first ?? shop.sizes[0][0], parts: Object.fromEntries((shop.usual ?? []).map((k) => [k, 1])) };
-  if (!shop.sizes.some(([k]) => k === order.size) || Object.keys(order.parts).some((k) => !shop.byKey.get(k)?.sizes[order.size])) return goneScreen(shop.name);
+  const picked = shop.menu[from.item];
+  const pickedSize = picked && (shop.sizes.some(([k]) => k === from.itemSize) ? from.itemSize : picked.size);
+  const order = old?.build ? structuredClone(old.build)
+    : picked ? { shop: id, size: pickedSize, parts: usualParts(picked, pickedSize, shop), menu: picked.name }
+      : { shop: id, size: shop.first ?? shop.sizes[0][0], parts: Object.fromEntries((shop.usual ?? []).map((k) => [k, 1])) };
+  if (!shop.sizes.some(([k]) => k === order.size) || Object.keys(order.parts).some((k) => !shop.byKey.get(k)?.sizes[order.size]) || (order.menu && !startOf(order, shop))) return goneScreen(shop.name);
+  const start = order.menu && startOf(order, shop);
 
   const partsOf = (group) => shop.parts.filter((p) => p.group === group && p.sizes[order.size]);
   const pickOne = new Map(shop.groups); // group: true if exactly one is chosen, like the tortilla; 'most' for one or none, like the sauce; 'fixed' if it comes with the size, like the crust
@@ -779,7 +789,8 @@ async function shopScreen(id, from) {
       if (part.sizes[size] && !(pickOne.get(part.group) && chosenIn(part.group).length)) order.parts[key] = n; else setAside[key] = n;
     }
     fillIn();
-    const lost = Object.keys(setAside).map((k) => shop.byKey.get(k)).filter((p) => !must(p.group) && partsOf(p.group).length && !(pickOne.get(p.group) && sizeNow()[5] === 1) && !(pickOne.get(p.group) && chosenIn(p.group).length)).map((p) => p.name);
+    const lost = Object.keys(setAside).map((k) => shop.byKey.get(k)).filter((p) => !must(p.group) && partsOf(p.group).length && !(pickOne.get(p.group) && sizeNow()[5] === 1) && !(pickOne.get(p.group) && chosenIn(p.group).length)
+      && !(start?.numbers[size] && start.parts[p.key])).map((p) => p.name); // still counted in the restaurant's own number
     if (lost.length) toast(`${shop.name} gives no numbers for this size of: ${lost.join(', ')}. Taken off.`);
     change();
   }
@@ -792,7 +803,7 @@ async function shopScreen(id, from) {
   const choice = (label, on, choose) => h('button', { type: 'button', 'aria-pressed': String(on), onclick: choose }, label);
   function row(part) {
     const n = order.parts[part.key] ?? 0;
-    const detail = `${whole(helping(part, order.size, false, isAlone(order, shop)).calories * (n || 1))} calories${order.eaten ? (sizeNow()[6] ? ' a slice' : ` for 1/${sizeNow()[5]} of the pizza`) : ''}${looksWrong(part, order.size) ? '. This number looks wrong' : ''}`;
+    const detail = `${whole(helping(part, order.size, false, !start?.numbers[order.size] && !Object.keys(order.parts).some((k) => shop.byKey.get(k).group === shop.main)).calories * (n || 1))} calories${order.eaten ? (sizeNow()[6] ? ' a slice' : ` for 1/${sizeNow()[5]} of the pizza`) : ''}${looksWrong(part, order.size) ? '. This number looks wrong' : ''}`;
     if (pickOne.get(part.group)) return pickRow(part, n > 0, detail, () => { for (const p of chosenIn(part.group)) delete order.parts[p.key]; if (!n || must(part.group)) order.parts[part.key] = 1; change(part.key); });
     return partRow(part, n, detail, (value) => { if (value) order.parts[part.key] = value; else delete order.parts[part.key]; change(part.key); });
   }
@@ -815,7 +826,16 @@ async function shopScreen(id, from) {
           h('button', { type: 'button', 'data-by': -1, 'aria-label': sliced ? 'One slice less' : 'Less', disabled: order.eaten === 1, onclick: () => eat(-1) }, '−'),
           h('button', { type: 'button', 'data-by': 1, 'aria-label': sliced ? 'One slice more' : 'More', disabled: order.eaten === all, onclick: () => eat(1) }, '+')));
     }
-    rough.hidden = !shop.many || !order.eaten || shop.parts.filter((p) => p.group === shop.main && order.parts[p.key]).length < 2;
+    const own = start?.numbers[order.size];
+    const noNumber = start ? [...start.also, ...Object.keys(start.parts).map((k) => shop.byKey.get(k)).filter((p) => !p.sizes[order.size] && shop.parts.some((q) => q.group === p.group && q.sizes[order.size])).map((p) => p.name)] : [];
+    const lines = [
+      own && `This is ${owner(shop.name)} own number for the finished item. Your changes are added to it or taken off.`,
+      start && !own && `${shop.name} gives no number for the finished item in this size, so its ingredients are added up.`,
+      noNumber.length > 0 && `Also in it: ${noNumber.map(small).join(', ')}. ${own ? 'Already counted, but it can’t be changed here' : 'Not counted'}, because ${shop.name} gives no number for it.`,
+      !own && shop.many && order.eaten && shop.parts.filter((p) => p.group === shop.main && order.parts[p.key]).length > 1 && shop.many,
+    ].filter(Boolean);
+    rough.hidden = !lines.length;
+    rough.replaceChildren(...lines.map((line) => h('p', {}, line)));
     groups.replaceChildren(...shop.groups.filter(([group, one]) => one !== 'fixed' && partsOf(group).length).map(([group]) => groupBox(opened, group, group,
       chosenIn(group).map((p) => (order.parts[p.key] === 1 ? p.name : `${howMuch(order.parts[p.key]).toLowerCase()} ${p.name}`)).join('; ') || 'None', partsOf(group).map(row))));
     const t = totalOfOrder(order, shop);
@@ -824,7 +844,7 @@ async function shopScreen(id, from) {
   }
   function change(focusKey) { dirty = true; show(focusKey); }
 
-  const rough = h('p', { class: 'soft rough' }, shop.many);
+  const rough = h('div', { class: 'soft rough' });
   if (sizeNow()[3]) sizes.className = 'picks';
   setEaten();
   fillIn();
@@ -835,11 +855,11 @@ async function shopScreen(id, from) {
   }, shop.sizes[0][3] ? h('div', {}, sizes, amount) : sizes, h('div', {}, groups, rough), sum);
   show();
   return [
-    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, `Build Your ${shop.name}`)),
+    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, start ? start.name : `Build Your ${shop.name}`), start && h('p', { class: 'soft' }, shop.name)),
     form,
     h('div', { class: 'note published' },
-      h('p', {}, `This adds up ${shop.name}’s published number for each ingredient.`),
-      shop.parts.some((p) => Object.keys(p.sizes).some((k) => looksWrong(p, k))) && h('p', {}, `“This number looks wrong” means ${shop.name}’s own numbers for that ingredient don’t add up. They are shown exactly as published, so treat them with care.`),
+      !start && h('p', {}, `This adds up ${owner(shop.name)} published number for each ingredient.`),
+      shop.parts.some((p) => Object.keys(p.sizes).some((k) => looksWrong(p, k))) && h('p', {}, `“This number looks wrong” means ${owner(shop.name)} own numbers for that ingredient don’t add up. They are shown exactly as published, so treat them with care.`),
       ...shop.notes.map((note) => h('p', {}, note)),
       h('p', {}, `Source: ${shop.source}`)),
   ];
@@ -991,15 +1011,48 @@ async function mealScreen() {
 }
 
 const SUBWAY = { id: 'new', name: 'Subway', what: 'Subs, wraps and salads' }; // it has its own builder
+// Where an order starts: the restaurant's menu, or straight in the builder if it doesn't say what goes in its menu items.
+const orderFrom = (r, where) => (r === SUBWAY || r.menu.length ? `#start/${r === SUBWAY ? 'subway' : r.id}/${where}` : `#build/${r.id}/${where}`);
+
+// From scratch, or from a menu item that comes with its ingredients filled in. Things that can't be changed, like fries, are here too.
+async function startScreen(id, where) {
+  const [shops, { all }] = await Promise.all([loadShops(), loadFoods()]);
+  const shop = id === 'subway' ? SUBWAY : shops.find((s) => s.id === id);
+  if (!shop) return restaurantsScreen(where);
+  const groups = new Map();
+  const put = (group, name, detail, href) => groups.set(group, [...(groups.get(group) ?? []), h('li', {}, h('a', { href },
+    h('span', {}, h('span', { class: 'name' }, name), h('div', { class: 'detail' }, detail)), h('span', { class: 'go', 'aria-hidden': 'true' })))]);
+  if (shop === SUBWAY) {
+    for (const f of all.filter(sizeOfMenu)) put(f.group.replace(/^Limited time or regional salad$/, 'Salad'), f.name, `${whole(f.calories)} calories${f.kind === 1 ? ' for a 6 inch' : ''}${f.recipe.length ? '' : '. You can only add extras'}`, `#build/${f.id}/${where}`);
+  } else {
+    const fixed = new Set(shop.groups.filter(([g, one]) => one && g !== 'Sauce').map(([g]) => g)); // crust, cheese and tortilla go without saying
+    shop.menu.forEach((m, i) => {
+      const inside = Object.keys(m.parts).map((k) => shop.byKey.get(k)).filter((p) => !fixed.has(p.group)).map((p, i) => (i ? small(p.name) : p.name));
+      put(m.group, m.name, inside.join(', '), `#build/${shop.id}~${i}/${where}`);
+    });
+    const covered = new Set(shop.menu.flatMap((m) => Object.values(m.foods)));
+    for (const f of all) if (f.place === shop.name && !covered.has(f.name)) put(f.group, f.name, `${whole(f.calories)} calories for ${f.per}`, `#food/${f.id}/${where}`);
+  }
+  const opened = new Set();
+  return [
+    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, shop.name), h('p', { class: 'soft' }, shop.what)),
+    h('a', { class: 'btn main', href: `#build/${shop.id}/${where}` }, 'Start from scratch'),
+    h('h2', { class: 'month' }, 'Or start from a menu item'),
+    h('p', { class: 'soft plainweight' }, 'It comes with its ingredients filled in. Change what you like before you save it.'),
+    groups.size === 1 ? h('ul', { class: 'list days' }, [...groups.values()][0])
+      : h('div', { class: 'groups menu' }, [...groups].map(([group, rows]) => groupBox(opened, group, group, `${rows.length} to choose from`, rows))),
+  ];
+}
+
 async function restaurantsScreen(where = 'meal') {
   const [shops, list] = await Promise.all([loadShops(), loadFoods()]);
-  const places = [...new Set(list.all.map((f) => f.place).filter(Boolean))];
+  const places = [...new Set(list.all.map((f) => f.place).filter((name) => name && !shops.some((s) => s.name === name)))]; // nothing to build there
   const line = (name, what, href, onclick) => h('li', {}, h('a', { href, onclick },
     h('span', {}, h('span', { class: 'name' }, name), h('div', { class: 'detail' }, what)), h('span', { class: 'go', 'aria-hidden': 'true' })));
   return [
     h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Pick a Restaurant'), h('p', { class: 'soft' }, 'Then choose what goes in your order.')),
-    h('ul', { class: 'list days' }, [SUBWAY, ...shops].map((r) => line(r.name, r.what, `#build/${r.id}/${where}`)),
-      places.map((place) => line(shops.some((s) => s.name === place) ? `${place} menu` : place, `${[...new Set(list.all.filter((f) => f.place === place && f.group !== 'Sauce').map((f) => f.group.toLowerCase()))].join(', ')}: pick from the menu`.replace(/^./, (c) => c.toUpperCase()),
+    h('ul', { class: 'list days' }, [SUBWAY, ...shops].map((r) => line(r.name, r.what, orderFrom(r, where))),
+      places.map((place) => line(place, `${[...new Set(list.all.filter((f) => f.place === place && f.group !== 'Sauce').map((f) => f.group.toLowerCase()))].join(', ')}: pick from the menu`.replace(/^./, (c) => c.toUpperCase()),
         `#add/${where}`, () => { look.open = place; }))), // opens the search with its name typed in
   ];
 }
@@ -1176,10 +1229,11 @@ function cleanBuild(b) {
   const shop = b.shop !== undefined; // orders from Subway have no shop
   if (shop ? !isShop(b.shop) || !/^[a-z]{1,20}$/.test(b.size) : !SIZES.some(([k]) => k === b.size)) return undefined;
   if (!shop && b.menu !== null && !(typeof b.menu === 'string' && BUILD_KEY.test(b.menu))) return undefined;
+  const start = shop && cleanText(b.menu, 80); // the menu item it started from
   const parts = Object.entries(b.parts);
   if (parts.length > 60 || !parts.every(([k, n]) => BUILD_KEY.test(k) && LEVELS.includes(n))) return undefined;
   const eaten = shop && Number.isInteger(b.eaten) && b.eaten > 0 && b.eaten <= 20 && { eaten: b.eaten }; // slices of a pizza
-  return { ...(shop ? { shop: b.shop, size: b.size, ...eaten } : { size: b.size, menu: b.menu }), parts: Object.fromEntries(parts) };
+  return { ...(shop ? { shop: b.shop, size: b.size, ...eaten, ...(start && { menu: start }) } : { size: b.size, menu: b.menu }), parts: Object.fromEntries(parts) };
 }
 const cleanTime = (n) => (Number.isFinite(n) && n > 0 ? Math.min(n, Date.now()) : 1);
 function cleanEntry(e) {
@@ -1243,11 +1297,15 @@ async function draw() {
   try {
     if (route === 'add' || route === 'foods') { tab = arg === 'meal' ? 'meals' : 'add'; page = await foodScreen(null, whereTo(arg)); up = arg === 'meal' ? '#meal' : whereTo(arg) !== dayKey() ? `#day/${arg}` : null; } // foods: an address from older versions
     else if (route === 'history') page = await historyScreen();
-    else if (route === 'food') { tab = arg2 === 'meal' ? 'meals' : 'add'; page = await foodDetailScreen(arg, whereTo(arg2)); up = addPage(whereTo(arg2)); }
+    else if (route === 'food') { tab = arg2 === 'meal' ? 'meals' : 'add'; page = await foodDetailScreen(arg, whereTo(arg2)); up = previous.startsWith('#start/') ? previous : addPage(whereTo(arg2)); }
     else if (route === 'scan') { tab = arg === 'meal' ? 'meals' : 'add'; page = scanScreen(whereTo(arg)); up = addPage(whereTo(arg)); }
     else if (route === 'label' && tidyCode(arg) === arg) { tab = arg2 === 'meal' ? 'meals' : 'add'; page = await labelScreen(arg, whereTo(arg2)); up = previous.startsWith(`#food/barcode-${arg}/`) ? previous : addPage(whereTo(arg2)); }
     else if (route === 'build') { tab = arg === 'item' || arg2 === 'meal' ? 'meals' : 'add'; page = await buildScreen(arg, arg2);
-      up = arg === 'edit' ? `#edit/${arg2}` : arg === 'item' ? '#meal' : arg === 'new' || isShop(arg) ? (arg2 === 'meal' ? '#restaurants' : addPage(whereTo(arg2))) : `#food/${arg}/${whereTo(arg2)}`; }
+      const shopId = arg === 'new' ? 'subway' : arg.split('~')[0];
+      const before = arg2 === 'meal' ? '#restaurants' : addPage(whereTo(arg2));
+      up = arg === 'edit' ? `#edit/${arg2}` : arg === 'item' ? '#meal' : /^#(start|food)\//.test(previous) ? previous
+        : isShop(shopId) ? (shopId === 'subway' || (await loadShops()).find((s) => s.id === shopId)?.menu.length ? `#start/${shopId}/${whereTo(arg2)}` : before) : `#food/${arg}/${whereTo(arg2)}`; }
+    else if (route === 'start') { tab = arg2 === 'meal' ? 'meals' : 'add'; page = await startScreen(arg, whereTo(arg2)); up = arg2 === 'meal' ? '#restaurants' : addPage(whereTo(arg2)); }
     else if (route === 'restaurants') { tab = 'meals'; page = await restaurantsScreen(); up = '#meal'; }
     else if (route === 'meal' || route === 'meals') { tab = 'meals'; up = route === 'meal' && draft ? draft.back : null; page = up ? await mealScreen() : await mealsScreen(); }
     else if (route === 'settings') page = await settingsScreen();
@@ -1286,7 +1344,7 @@ function goBack(up) {
 window.addEventListener('hashchange', async (event) => {
   dirty = false;
   previous = new URL(event.oldURL).hash;
-  if (!/^#(meal$|add\/meal|food\/|build\/|restaurants|scan\/meal|label\/\d+\/meal)/.test(location.hash)) unfinished();
+  if (!/^#(meal$|add\/meal|food\/|build\/|start\/|restaurants|scan\/meal|label\/\d+\/meal)/.test(location.hash)) unfinished();
   if (event.oldURL.includes('#add')) look.scroll = lastScroll;
   const returning = location.hash.startsWith('#add') && /#(food|build|scan|label)\//.test(event.oldURL);
   look.keep = returning;
