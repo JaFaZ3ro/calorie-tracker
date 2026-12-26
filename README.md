@@ -8,3 +8,8 @@ Open it at https://jafaz3ro.github.io/calorie-tracker/
 **Android:** open the link in Chrome, tap the ⋮ menu, then Add to Home screen or Install app.
 
 Use Settings, Export Backup now and then. If you delete the app or lose the phone, that file is the only way to get your food history back.
+
+## Where the food numbers come from
+
+- **Everyday foods:** Canadian Nutrient File, Health Canada, 2026. Not an official version, and not endorsed by Health Canada.
+- **Subway items:** Subway Canada nutrition PDF, October 2026. This app is not connected to Subway.
