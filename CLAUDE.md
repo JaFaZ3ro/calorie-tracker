@@ -4,9 +4,11 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 
 ## What it does
 - Five tabs: Today, Add Food, Saved Meals, History, Settings. The Food box in Add Food searches a built-in food list as you type, offline; there is no separate search page. The same screen adds foods to a saved meal (`#add/meal`).
-- Tracks calories, protein, carbs, fat and an optional price. The owner sets their own daily targets.
+- Tracks calories, protein, carbs, fat and an optional price. The owner types daily targets for protein, carbs and fat; the calorie target is worked out from them (4, 4 and 9 per gram). A target saved before this stays until they save a new one.
 - Foods can be added, edited and deleted. Export Backup and Import Backup are in Settings.
 - Saved Meals hold a regular order with its price and log it in one tap. Their filter means all of: over 50 g carbs, over 30 g protein, under 20 g fat, under $15. Exactly 50, 30, 20 or $15 does not count, and a meal with a missing number is listed as "can't check", never guessed.
+- Add Food and Saved Meals have "Create a meal". In there: "Build from a restaurant" (`#restaurants`) or "Add a food", then add it to the day or save it for next time.
+- Every screen above the five main ones has a back arrow at the top left (`up` in `draw()`). It warns before losing typed changes.
 - No accounts, no server, no tracking, nothing sent anywhere.
 
 ## Hard rules
@@ -26,10 +28,15 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - Subway: the newest "CAN_Nutrition_ENG" PDF linked from subway.com/en-ca/menunutrition/nutrition (now `CAN_Nutrition_ENG_9-16-26.pdf`, headed October 2026). Subs are for 6 inch; a footlong is exactly double, as the PDF says.
 - Subway builder: choose size, bread, protein, cheese, veggies and sauces, each from half to triple. From scratch it adds up Subway's published ingredient numbers. From a menu item it uses Subway's number for that item, plus or minus the changes. Footlong doubles everything; a salad doubles only the sauce and already includes its vegetables, as the PDF says.
 - Subway does not publish recipes. `tools/build_foods.py` keeps a recipe only when its ingredients add up to the published item. Items without one take extras only; never guess what is in them.
+- Other restaurants (Chipotle, barBURRITO, Pita Pit) are in `data/restaurants.json`, made only by `tools/build_restaurants.py`; its top lists the source files. An order is the sum of the published ingredients. The script stops if a file changed, so read the new one before updating the dates in it.
+- Finished menu items (Domino's Canada) are in `data/menus.json`, made only by `tools/build_menus.py`, and turn up in the Food box search. Never use the American Domino's guide. Its dips are left out because it only gives a range, and its loose toppings are not used.
+- JJ Bean's site has a robot check, so its numbers can't be downloaded. Copies on other sites are from 2015: don't use them. If the owner supplies the current sheet, add it to `tools/build_menus.py`.
+- If a restaurant's own numbers for an ingredient don't add up, copy them as published and let the script flag them ("This number looks wrong"). Leave out only the impossible ones, and say so in the restaurant's `notes`. Never correct them.
+- Pizza Pizza publishes only finished pizzas, and Harvey's site refuses automated visits, so they are not included.
 - Always show the source on foods, on logged entries and on meal items. If the owner changes the numbers, the source says so.
 - Everyday names: `tools/food_names.py` rewords Health Canada's names, never by hand in `foods.json`. One pattern for every food: what you would call it, then the details in brackets, with how it is cooked or stored first. `Banana, raw` is `Banana (raw)`; `Cheese, cheddar, reduced fat` is `Cheddar cheese (reduced fat)`. No two foods may share a name (the build stops). Never drop a word that changes which food it is. The official name stays in the data, on the food's screen and in the search.
 - After rebuilding the list, show the owner 10 random foods beside the original numbers. Update the source names in `js/foods.js` and Settings.
-- A logged or saved Subway order keeps its choices in `build` (`{ size, menu, parts }`, using ingredient names as keys) so it can be changed later. Backups must carry it.
+- A logged or saved Subway order keeps its choices in `build` (`{ size, menu, parts }`, using ingredient names as keys; the other restaurants use `{ shop, size, parts }`) so it can be changed later. Backups must carry it.
 - Logged food and saved meals keep their own copy of the numbers, so a new list never changes the past.
 
 ## Look and feel
@@ -39,8 +46,8 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 
 ## Testing
 - Run `node tests/test.cjs` before every commit (needs Playwright with Chromium). Add a folder name to save screenshots: `node tests/test.cjs /tmp/shots`. Look at them after visual changes.
-- It runs at phone size under `/calorie-tracker/` and covers offline use, updates, backups, the food list, the Subway builder, saved meals, and updating from version 1 with food already logged. Keep its parts independent so they run side by side.
+- It runs at phone size under `/calorie-tracker/` and covers offline use, updates, backups, the food list, the Subway builder, the other restaurants, Domino's, the back arrow, saved meals, and updating from version 1 with food already logged. Keep its parts independent so they run side by side.
 - It uses Chromium only. iPhone behaviour (share sheet for export, Home Screen install) has to be checked on a real phone.
 
 ## Files
-- `index.html` page frame and tabs; `js/app.js` screens; `js/foods.js` food list search and portions; `tools/` makes the food list and its names; `js/db.js` saved data; `data/foods.json` the food list; `sw.js` offline and updates; `manifest.webmanifest` and `icons/` install details.
+- `index.html` page frame and tabs; `js/app.js` screens; `js/foods.js` food list search and portions; `tools/` makes the food list and its names; `js/db.js` saved data; `data/foods.json` the food list; `data/restaurants.json` the other restaurants; `data/menus.json` finished menu items; `sw.js` offline and updates; `manifest.webmanifest` and `icons/` install details.

@@ -58,6 +58,10 @@ ul { list-style: none; }
 .soft { color: var(--soft); }
 .num { font-variant-numeric: tabular-nums; }
 .head { margin-bottom: 1.25rem; }
+.back { display: flex; align-items: center; width: 3rem; height: 3rem; margin: -.75rem 0 .25rem -.375rem; color: var(--beet); }
+.back::before { content: ""; width: 1.625rem; height: 1.625rem; background: currentColor; clip-path: polygon(0 50%, 48% 2%, 58% 12%, 27% 43%, 100% 43%, 100% 57%, 27% 57%, 58% 88%, 48% 98%); margin-left: .375rem; }
+.go { width: .75rem; height: .75rem; margin-right: .375rem; border: solid var(--ink); border-width: 3px 3px 0 0; transform: rotate(45deg); }
+.worked b { display: block; font-size: 1.5rem; font-weight: 800; }
 :focus-visible { outline: 3px solid var(--beet); outline-offset: 2px; }
 
 /* Buttons */
@@ -180,6 +184,7 @@ h1.long { font-size: 1.625rem; overflow-wrap: anywhere; }
 .published p { margin-top: .375rem; }
 
 /* Build a Subway order */
+.pick.two { grid-template-columns: 1fr 1fr; }
 .pick.four { grid-template-columns: repeat(4, auto); }
 .pick:not(.four):has(> :nth-child(2):last-child) { grid-template-columns: 1fr 1fr; }
 .groups { border-top: 1px solid var(--line); }

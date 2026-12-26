@@ -1,21 +1,21 @@
-// The built-in food list. data/foods.json is made by tools/build_foods.py from the official files;
+// The built-in food list. data/foods.json is made by tools/build_foods.py and data/menus.json by tools/build_menus.py, from the official files;
 // its numbers are never edited by hand.
 let loading;
 export function loadFoods() {
-  loading ??= fetch('data/foods.json')
-    .then((res) => { if (!res.ok) throw new Error(`Food list: ${res.status}`); return res.json(); })
-    .then(unpack)
+  loading ??= Promise.all(['data/foods.json', 'data/menus.json'].map((file) => fetch(file)
+    .then((res) => { if (!res.ok) throw new Error(`${file}: ${res.status}`); return res.json(); })))
+    .then(([data, menus]) => unpack(data, menus))
     .catch((err) => { loading = undefined; throw err; });
   return loading;
 }
 
-const plain = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f®]/g, '').replace(/\./g, '').replace(/yogourt/g, 'yogurt').replace(/[^a-z0-9%]+/g, ' ').trim();
+const plain = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f®]/g, '').replace(/[.'’]/g, '').replace(/yogourt/g, 'yogurt').replace(/[^a-z0-9%]+/g, ' ').trim();
 const mainWords = (name) => plain(name.split(' (')[0]).split(' ').length; // how many words come before the brackets
 const tidy = (n) => Math.round(n * 10) / 10;
 // 0 = "1 slice", 1 = "125 ml mashed", 2 = plain "125 ml" or "75 g"
 const portionRank = (name) => (/^\d+ ?(g|ml)$/i.test(name) ? 2 : /^\d+ ?(g|ml)\b/i.test(name) ? 1 : 0);
 
-function unpack(data) {
+function unpack(data, menus) {
   const { groups, measures, foods } = data.cnf;
   const everyday = foods.map(([code, name, extra, group, calories, protein, carbs, fat, m, official]) => {
     const portions = [];
@@ -38,7 +38,13 @@ function unpack(data) {
       find: plain(name).split(' '), main: mainWords(name), extra: plain(`${group} subway ${kind === 1 ? '6 inch footlong foot long sub' : ''}`).split(' '),
     };
   });
-  const all = [...subway, ...everyday];
+  // Finished items from other restaurants' menus, like a slice of pizza.
+  const menuItems = menus.flatMap(({ id, name: place, source, foods: items }) => items.map(([name, group, portions, per, grams, calories, protein, carbs, fat, limited, odd], i) => ({
+    id: `${id}-${i}`, from: 'menu', place, name, group, limited: Boolean(limited), odd: Boolean(odd), grams, portionList: portions, source,
+    calories, protein, carbs, fat, per,
+    find: plain(name).split(' '), main: mainWords(name), extra: plain(`${group} ${place}`).split(' '),
+  })));
+  const all = [...subway, ...menuItems, ...everyday];
   return { all, byId: new Map(all.map((f) => [f.id, f])), byKey: new Map(subway.map((f) => [f.key, f])) };
 }
 
@@ -50,6 +56,7 @@ export function portionsOf(food) {
     if (food.kind === 2) return [{ label: `Amount on a 6 inch (${g} g)`, times: 1 }, { label: `Amount on a footlong (${g * 2} g)`, times: 2 }];
     return [{ label: `1 serving (${g} g)`, times: 1 }];
   }
+  if (food.from === 'menu') return food.portionList.map(([label, times]) => ({ label: `${label}${/\)$/.test(label) ? ',' : ''} ${/\)$/.test(label) ? '' : '('}${Math.round(food.grams * times)} g${/\)$/.test(label) ? '' : ')'}`, times }));
   const everyday = food.portionList.map(([name, g]) => ({
     label: name.replace(/\s/g, '').toLowerCase() === `${g}g` ? name : `${name} (${g < 1 ? g : tidy(g)} g)`,
     times: g / 100, rank: portionRank(name),
@@ -172,5 +179,53 @@ export function describeBuild(build, { byId, byKey }) {
     portion: `${size} (${grams} g)${list.length ? `: ${list.join('; ')}` : ''}`,
     source: byKey.get(ITALIAN).source + (list.length ? ', added up from the ingredients you chose' : ''),
     ...numbers,
+  };
+}
+
+/* ---------- Building an order from the other restaurants ---------- */
+
+// data/restaurants.json is made by tools/build_restaurants.py from the restaurants' own numbers, never by hand.
+// Subway has its own builder above, because its PDF also covers menu items and footlongs.
+export const isShop = (id) => /^[a-z]+$/.test(id ?? '') && !['new', 'edit', 'item'].includes(id);
+let loadingShops;
+export function loadShops() {
+  loadingShops ??= fetch('data/restaurants.json')
+    .then((res) => { if (!res.ok) throw new Error(`Restaurants: ${res.status}`); return res.json(); })
+    .then((shops) => shops.map((shop) => {
+      const parts = shop.parts.map(([name, group, sizes]) => ({ key: `${group}|${name}`, name, group, sizes }));
+      return { ...shop, parts, byKey: new Map(parts.map((p) => [p.key, p])) };
+    }))
+    .catch((err) => { loadingShops = undefined; throw err; });
+  return loadingShops;
+}
+
+// What one regular helping of an ingredient adds, in the size being made. sharing: another kind of beans is in there too.
+export function helping(part, size, sharing = false) {
+  const [times, calories, protein, carbs, fat] = part.sizes[size].map((n, i) => (i === 0 && sharing ? n / 2 : n));
+  return { calories: calories * times, protein: protein * times, carbs: carbs * times, fat: fat * times };
+}
+export const looksWrong = (part, size) => part.sizes[size][5] === 1; // the restaurant's own number can't be right
+
+// order = { shop, size, parts: { ingredient key: how much } }
+export function totalOfOrder(order, shop) {
+  const [shared = [], sizes = []] = shop.share ?? [];
+  const sharing = sizes.includes(order.size) && shared.every((k) => order.parts[k]);
+  const out = { calories: 0, protein: 0, carbs: 0, fat: 0 };
+  for (const [key, n] of Object.entries(order.parts)) {
+    const one = helping(shop.byKey.get(key), order.size, sharing && shared.includes(key));
+    for (const k of Object.keys(out)) out[k] += one[k] * n;
+  }
+  return { calories: Math.round(out.calories), protein: tidy(out.protein), carbs: tidy(out.carbs), fat: tidy(out.fat) };
+}
+
+export function describeOrder(order, shop) {
+  const [, label, noun] = shop.sizes.find(([k]) => k === order.size);
+  const chosen = shop.parts.filter((p) => order.parts[p.key]);
+  const mains = chosen.filter((p) => p.group === 'Protein').map((p) => p.name);
+  return {
+    name: `${shop.name} ${noun}: ${mains.join(' + ') || 'no protein'}`,
+    portion: `${label}: ${chosen.map((p) => (order.parts[p.key] === 1 ? p.name : `${howMuch(order.parts[p.key]).toLowerCase()} ${p.name}`)).join('; ')}`,
+    source: `${shop.source}, added up from the ingredients you chose`,
+    ...totalOfOrder(order, shop),
   };
 }
