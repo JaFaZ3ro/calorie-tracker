@@ -1,7 +1,7 @@
 // Everything the app remembers lives in this one IndexedDB database on the phone.
 // Never rename DB_NAME, and only ever ADD to upgrade(): changing either can lose saved food.
 const DB_NAME = 'calorie-tracker';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 function upgrade(db, oldVersion) {
   if (oldVersion < 1) {
@@ -10,6 +10,10 @@ function upgrade(db, oldVersion) {
   }
   if (oldVersion < 2) db.createObjectStore('meals', { keyPath: 'id' });
   if (oldVersion < 3) db.createObjectStore('scanned', { keyPath: 'id' }); // foods looked up by barcode; the id is the barcode
+  if (oldVersion < 4) { // one for each date: that day's sessions and targets, and the morning weight
+    db.createObjectStore('days', { keyPath: 'date' });
+    db.createObjectStore('weights', { keyPath: 'date' });
+  }
 }
 
 let opening;
@@ -64,21 +68,33 @@ export const getScanned = (id) => run('scanned', 'readonly', (tx) => tx.objectSt
 export const allScanned = async () => inOrder(await run('scanned', 'readonly', (tx) => tx.objectStore('scanned').getAll()));
 export const putScanned = (food) => run('scanned', 'readwrite', (tx) => { tx.objectStore('scanned').put(food); });
 
+const byDate = (list) => list.sort((a, b) => (a.date < b.date ? -1 : 1));
+export const getDay = (date) => run('days', 'readonly', (tx) => tx.objectStore('days').get(date));
+export const allDays = async () => byDate(await run('days', 'readonly', (tx) => tx.objectStore('days').getAll()));
+export const putDay = (day) => run('days', 'readwrite', (tx) => { tx.objectStore('days').put(day); });
+// Days that have ended, and the profile that says how far this got, together or not at all.
+export const putDays = (days, profile) => run(['days', 'settings'], 'readwrite', (tx) => {
+  for (const day of days) tx.objectStore('days').put(day);
+  tx.objectStore('settings').put({ key: 'profile', value: profile });
+});
+export const allWeights = async () => byDate(await run('weights', 'readonly', (tx) => tx.objectStore('weights').getAll()));
+export const putWeight = (weight) => run('weights', 'readwrite', (tx) => { tx.objectStore('weights').put(weight); });
+export const deleteWeight = (date) => run('weights', 'readwrite', (tx) => { tx.objectStore('weights').delete(date); });
+
 export const getSetting = async (key) => (await run('settings', 'readonly', (tx) => tx.objectStore('settings').get(key)))?.value;
 export const putSetting = (key, value) => run('settings', 'readwrite', (tx) => { tx.objectStore('settings').put({ key, value }); });
 
 // Adds a backup to what is already here. Nothing is removed; if both have the same item, the newest one wins.
-export async function mergeBackup(entries, meals, scanned, targets, leaveOut) {
+export async function mergeBackup({ entries, meals, scanned, targets, leaveOut, days, weights, profile }) {
   const count = { added: 0, updated: 0 };
-  await run(['entries', 'meals', 'scanned', 'settings'], 'readwrite', (tx) => {
-    for (const [name, items] of [['entries', entries], ['meals', meals], ['scanned', scanned]]) {
+  await run(['entries', 'meals', 'scanned', 'days', 'weights', 'settings'], 'readwrite', (tx) => {
+    for (const [name, items] of [['entries', entries], ['meals', meals], ['scanned', scanned], ['days', days], ['weights', weights]]) {
       const store = tx.objectStore(name);
       for (const item of items) {
-        const req = store.get(item.id);
+        const req = store.get(item.id ?? item.date);
         req.onsuccess = () => {
-          if (!req.result) count.added++;
-          else if (item.updatedAt > req.result.updatedAt) count.updated++;
-          else return;
+          if (req.result && !(item.updatedAt > req.result.updatedAt)) return;
+          if (name !== 'days') count[req.result ? 'updated' : 'added']++; // the app makes those itself
           store.put(item);
         };
       }
@@ -88,6 +104,14 @@ export async function mergeBackup(entries, meals, scanned, targets, leaveOut) {
       const req = settings.get('targets');
       req.onsuccess = () => {
         if (!req.result || targets.updatedAt > req.result.value.updatedAt) settings.put({ key: 'targets', value: targets });
+      };
+    }
+    if (profile) {
+      const req = settings.get('profile');
+      req.onsuccess = () => {
+        const here = req.result?.value;
+        if (here && !(profile.updatedAt > here.updatedAt)) return;
+        settings.put({ key: 'profile', value: { ...profile, settled: here?.settled > profile.settled ? here.settled : profile.settled } }); // days that are already saved stay as they are
       };
     }
     // What Suggest a meal leaves out. Never suggest keeps every word from both, so importing can't bring back something the owner avoids.

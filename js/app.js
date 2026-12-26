@@ -5,6 +5,7 @@ import {
   scannedFood, isShop, loadShops, helping, looksWrong, eatenText, startOf, usualParts, totalOfOrder, describeOrder, plain,
 } from './foods.js';
 import { MEALTIMES, PLACES, GROUPS, groupOf, mealAt, shareOut, findIdeas, countHidden, homeItems, amountText } from './suggest.js';
+import { PRESETS, GOALS, STEPS, PER_KG, LIMITS, ageOn, calculate, sessionBurn, finish, weekAverage, calibrate, isFarOff } from './targets.js';
 import { tidyCode, typedCode, startCamera, stopCamera, askOpenFoodFacts, isComplete, labelStart, fromLabel, scannedPortions } from './barcode.js';
 
 const APP = 'calorie-tracker';
@@ -121,7 +122,8 @@ function summary(total, targets) {
     h('div', { class: 'macros' }, MACROS.map(([key, label]) => {
       const t = targets?.[key];
       return h('div', {}, label, h('div', {}, h('b', {}, grams(total[key])), h('span', {}, t ? ` / ${grams(t)} g` : ' g')),
-        t > 0 && h('div', { class: 'bar' }, h('i', { style: `width:${Math.min(100, total[key] / t * 100)}%` })));
+        t > 0 && h('div', { class: 'bar' }, h('i', { style: `width:${Math.min(100, total[key] / t * 100)}%` })),
+        t > 0 && h('small', {}, `${grams(Math.abs(Math.round((t - total[key]) * 10) / 10))} g ${total[key] > t ? 'over' : 'left'}`));
     })));
 }
 
@@ -130,12 +132,20 @@ const detailLines = (e) => [e.portion && h('div', { class: 'detail' }, e.portion
 
 async function dayScreen(date) {
   const isToday = date === dayKey();
-  const [entries, targets] = await Promise.all([db.entriesOn(date), db.getSetting('targets')]);
+  const [entries, plan] = await Promise.all([db.entriesOn(date), planOn(date)]);
+  const { targets, profile } = plan;
+  const weight = isToday && profile && await weightTrend();
+  const weighed = weight && weight.weights.find((w) => w.date === date);
+  const waiting = profile?.asked > shiftDay(date, -7); // "Not now" is not asked again for a week
   const total = totalsOf(entries);
   const hasTargets = targets && ['calories', 'protein', 'carbs', 'fat'].some((k) => targets[k]);
   const page = [
-    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, dayName(date)), h('span', { class: 'soft' }, longDay(date)), summary(total, targets)),
+    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, dayName(date)), h('span', { class: 'soft' }, longDay(date)),
+      plan.calc && h('a', { class: 'daytype', href: `#plan/${date}` }, h('span', {}, h('b', {}, dayTitle(plan.sessions)), ownText(plan.own) && h('small', {}, ownText(plan.own))), h('span', {}, 'Change')),
+      summary(total, targets)),
     installNote(),
+    plan.short > 0 && h('p', { class: 'note' }, shortText(plan)),
+    weight && !waiting && (weight.trend.state === 'suggest' || weight.farOff) && h('p', { class: 'note' }, 'Your weight trend suggests changing your targets. Nothing changes unless you say so. ', h('a', { href: '#weight' }, 'Have a look')),
     !hasTargets && h('p', { class: 'note' }, 'Set your daily targets to see how much you have left. ', h('a', { href: '#settings' }, 'Set targets')),
     hasTargets && !targets.calories && h('p', { class: 'note' }, 'Your calorie bar is missing because no calorie target is saved. Check your grams in Settings, then tap Save targets. ', h('a', { href: '#settings' }, 'Open Settings')),
     entries.length
@@ -144,10 +154,378 @@ async function dayScreen(date) {
         h('span', { class: 'cal' }, whole(e.calories))))))
       : h('p', { class: 'empty soft' }, isToday ? 'Nothing logged yet today. Add your first food below.' : 'Nothing logged on this day.'),
     entries.length > 0 && h('p', { class: 'empty soft' }, 'Tap a food to change or delete it.'),
+    weight && h('a', { class: 'open weigh', href: '#weight' }, weighed ? `Weight this morning: ${kilos(weighed.kg)}` : 'Log your morning weight'),
     h('div', { class: 'dock' }, isToday && h('a', { class: 'btn', href: '#suggest' }, 'Suggest a meal'), h('a', { class: 'btn main', href: isToday ? '#add' : `#add/${date}` }, isToday ? 'Add food' : 'Add food to this day')),
   ];
   justAdded = null;
   return page;
+}
+
+/* ---------- Daily targets worked out from the profile ---------- */
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+const shiftDay = (key, by) => { const d = toDate(key); d.setDate(d.getDate() + by); return dayKey(d); };
+const between = (n, [least, most]) => Number.isFinite(n) && n >= least && n <= most;
+const signed = (n) => `${n < 0 ? '−' : '+'}${whole(Math.abs(n))}`;
+const listed = (list) => list.join(', ').replace(/, ([^,]*)$/, ' and $1');
+const dayTitle = (sessions) => `${sessions.length ? listed([...new Set(sessions.map((s, i) => (i ? small(s.name) : s.name)))]) : 'Rest'} day`;
+const presetsOf = (profile) => PRESETS.map(([id, name, met, minutes]) => ({ id, name, met, minutes, ...profile.presets?.[id] }));
+
+// One day, worked out from the profile. A day keeps the numbers it was made with, so a new profile never changes the past.
+function makeDay(who, date, { sessions, custom = false, own = {} }) {
+  const calc = calculate(who, sessions);
+  return { date, who, sessions, custom, own, calc, ...finish(calc, own) };
+}
+function dayFrom(profile, date, kept) {
+  const { male, cm, kg, bodyfat, steps, goal, proteinPerKg, fatPerKg, offset } = profile;
+  const sessions = kept?.custom ? kept.sessions : profile.week?.[toDate(date).getDay()] ?? [];
+  return makeDay({ male, age: ageOn(profile.born, date), cm, kg, bodyfat, steps, goal, proteinPerKg, fatPerKg, offset }, date, { sessions, custom: kept?.custom, own: kept?.own });
+}
+// Days that have ended are saved as they were. This runs before anything about the profile can change.
+async function settle() {
+  const profile = await db.getSetting('profile');
+  const today = dayKey();
+  if (!profile || profile.settled >= today) return profile;
+  const kept = new Map((await db.allDays()).map((d) => [d.date, d]));
+  const oldest = shiftDay(today, -400);
+  const days = [];
+  for (let date = profile.settled > oldest ? profile.settled : oldest; date < today; date = shiftDay(date, 1)) days.push({ ...dayFrom(profile, date, kept.get(date)), updatedAt: Date.now() });
+  const settled = { ...profile, settled: today };
+  await db.putDays(days, settled);
+  return settled;
+}
+// Changes to the profile go one after the other, so quick typing can't lose one.
+let saving = Promise.resolve();
+const inTurn = (work) => { const next = saving.then(work); saving = next.catch(() => {}); return next; };
+const saveProfile = (change) => inTurn(async () => {
+  const now = await settle();
+  const profile = { proteinPerKg: PER_KG.protein, fatPerKg: PER_KG.fat, offset: 0, week: {}, presets: {}, since: dayKey(), settled: dayKey(), ...now, ...change, updatedAt: Date.now() };
+  await db.putSetting('profile', profile);
+  return profile;
+});
+
+// The targets for any day. Before the profile was filled in, and on days from before it, it is the one set of targets the owner typed.
+async function planOn(date) {
+  const [profile, typed] = [await inTurn(settle), await db.getSetting('targets')];
+  if (!profile) return { targets: typed };
+  const kept = await db.getDay(date);
+  return date < dayKey() ? { profile, ...(kept ?? { targets: typed }) } : { profile, ...dayFrom(profile, date, kept) };
+}
+const NAMES = { calories: 'calories', protein: 'protein', carbs: 'carbs', fat: 'fat' };
+// Which numbers are the owner's own. Calories typed in don't count while carbs are set too.
+const ownKeys = (own = {}) => NUMBERS.filter((k) => own[k] != null && !(k === 'calories' && own.carbs != null));
+const ownText = (own) => { const keys = ownKeys(own); return keys.length ? `Set by you: ${listed(keys.map((k) => NAMES[k]))}` : ''; };
+const shortText = (day) => (day.short ? `Protein and fat alone use ${whole(day.short)} calories more than this day’s target, so carbs are 0. Raise the calories, or lower protein or fat.` : '');
+
+// How one day's targets were worked out, line by line.
+function breakdown({ who, sessions, calc, own, targets }) {
+  const line = (name, value, note) => h('li', {}, h('span', {}, name, note && h('small', {}, note)), h('b', {}, value));
+  const mine = ownKeys(own);
+  const mark = (k) => (mine.includes(k) ? 'set by you' : null);
+  const goal = GOALS.find(([k]) => k === who.goal)[1];
+  const [, steps] = STEPS.find(([k]) => k === who.steps);
+  return h('div', {}, h('ul', { class: 'sums' },
+    line('Resting burn', whole(calc.resting), `What your body uses lying still, from your age (${who.age}), height and weight (${grams(who.kg)} kg). ten Haaf 2014.`),
+    calc.check != null && line('Cross-check', whole(calc.check), `Cunningham, from ${grams(who.bodyfat)}% body fat. Only to compare, not used.`),
+    line('A normal day', whole(calc.baseline), `Resting burn × ${calc.factor}, for steps: ${small(steps)}`),
+    sessions.map((s) => line(s.name, signed(sessionBurn(s, who.kg)), `${grams(s.minutes)} minutes at ${grams(s.met)} MET`)),
+    line('Maintenance', whole(calc.maintenance), 'Eating this keeps your weight the same'),
+    line(goal, calc.change ? signed(calc.change) : '0', who.goal === 'slow' || who.goal === 'fast' ? (calc.burn ? 'Smaller on training days, so you recover' : 'Largest on rest days') : null),
+    calc.offset !== 0 && line('Your adjustment', signed(calc.offset), 'From your weight trend'),
+    calc.floored && line('Not below resting burn', whole(calc.calories), 'It came out lower, so it stops here'),
+    line('Calories', whole(targets.calories), mark('calories') ?? (own.carbs != null ? 'Added up from the grams, because you set carbs' : 'Rounded to the nearest 10')),
+    line('Protein', `${grams(targets.protein)} g`, mark('protein') ?? `${who.proteinPerKg} g for each kg`),
+    line('Fat', `${grams(targets.fat)} g`, mark('fat') ?? `${who.fatPerKg} g for each kg`),
+    line('Carbs', `${grams(targets.carbs)} g`, mark('carbs') ?? 'The calories that are left, to the nearest 5 g')),
+  h('p', { class: 'soft' }, 'Your sessions are already in here. Don’t add calories from a watch on top. Rounding can put the grams about 10 calories off the total. These are estimates, not medical advice.'));
+}
+
+// Sessions for a day or a weekday. Every change that makes sense is saved at once.
+function sessionEditor(profile, sessions, save) {
+  const list = h('ul', { class: 'sessions' });
+  const changed = guard(async (next, redraw = true) => {
+    sessions = next;
+    await save(sessions);
+    if (redraw) show();
+    if (!list.querySelector('[aria-invalid]')) { dirty = false; applyUpdate(); }
+  }, 'Not saved. Try again.');
+  const box = (i, key, label, name, wrong) => {
+    const input = h('input', { type: 'text', inputmode: key === 'name' ? null : 'decimal', autocomplete: 'off', maxlength: 40, value: sessions[i][key], 'aria-label': `${name} ${label.toLowerCase()}`, 'data-key': key, oninput: () => {
+      const value = key === 'name' ? input.value.trim().slice(0, 40) : readNumber(input.value);
+      const good = key === 'name' ? value : between(value, LIMITS[key]);
+      input[good ? 'removeAttribute' : 'setAttribute']('aria-invalid', 'true');
+      const li = input.closest('li');
+      li.querySelector('.error')?.remove();
+      if (!good) return li.append(h('p', { class: 'error', role: 'alert' }, `${wrong} It isn’t saved yet.`));
+      if (key === 'name') for (const el of li.querySelectorAll('[aria-label]')) el.setAttribute('aria-label', el.getAttribute('aria-label').replace(sessions[i].name, () => value));
+      changed(sessions.map((s, at) => (at === i ? { ...s, [key]: value } : s)), false);
+    } });
+    return h('label', {}, h('span', {}, label), input);
+  };
+  function show() {
+    list.replaceChildren(...(sessions.length ? sessions.map((s, i) => h('li', {},
+      h('div', { class: 'top' }, h('span', { class: 'name' }, s.custom ? 'Custom session' : s.name),
+        h('button', { type: 'button', class: 'x', 'aria-label': `Remove ${s.name}`, onclick: () => changed(sessions.filter((_, at) => at !== i)) }, 'Remove')),
+      s.custom && box(i, 'name', 'Name', s.name, 'Give it a name.'),
+      h('div', { class: 'two' },
+        box(i, 'minutes', 'Minutes', s.name, 'Enter minutes from 1 to 600.'),
+        box(i, 'met', 'Effort (MET)', s.name, 'Enter an effort from 1 to 20.'))))
+      : [h('li', { class: 'soft' }, 'Rest day. No sessions.')]));
+  }
+  show();
+  const plus = (s) => { if (sessions.length >= 6) return toast('Six sessions is the most for one day.'); changed([...sessions, s]); };
+  return h('div', {}, list,
+    h('div', { class: 'pick', role: 'group', 'aria-label': 'Quick picks' },
+      h('button', { type: 'button', onclick: () => changed([]) }, 'Rest'),
+      presetsOf(profile).map((p) => h('button', { type: 'button', onclick: () => plus({ name: p.name, met: p.met, minutes: p.minutes }) }, `+ ${p.name}`)),
+      h('button', { type: 'button', onclick: () => plus({ name: 'Custom', met: 5, minutes: 30, custom: true }) }, '+ Custom')),
+    h('p', { class: 'soft' }, 'Tap more than one for a double day. MET is how hard it is: 1 is sitting still, 3.5 is a brisk walk, 8 is running.'));
+}
+
+// The sessions and targets for one day.
+async function planScreen(date) {
+  let day = await planOn(date);
+  const { profile } = day;
+  if (!profile || !day.calc) return profile ? dayScreen(date) : profileScreen();
+  const past = date < dayKey();
+  const top = h('div', { class: 'left', 'aria-live': 'polite' });
+  const notes = h('div', {});
+  const how = h('div', {});
+  const weekly = h('div', {});
+  const boxes = Object.fromEntries(NUMBERS.map((k) => [k, h('input', { name: k, type: 'text', inputmode: 'decimal', autocomplete: 'off', value: day.own[k] ?? '', oninput: () => preview() })]));
+  const result = h('p', { class: 'soft', 'aria-live': 'polite' });
+  // A day that has ended is worked out again with what was true then, not with today's profile.
+  const again = (change) => (past ? makeDay(day.who, date, { ...day, ...change }) : dayFrom(profile, date, { ...day, ...change }));
+  const keep = async (next) => {
+    day = { profile, ...next };
+    const { profile: _, ...record } = day;
+    await db.putDay({ ...record, updatedAt: Date.now() });
+    show();
+  };
+  const readOwn = () => Object.fromEntries(NUMBERS.map((k) => [k, readNumber(boxes[k].value)]).filter(([, n]) => n != null));
+  function preview() {
+    const own = readOwn();
+    if (Object.values(own).some(Number.isNaN)) return result.replaceChildren('');
+    const { targets, short } = finish(day.calc, own);
+    result.replaceChildren(short ? shortText({ short }) : `${whole(targets.calories)} calories: ${aimText(targets)}.${own.carbs != null ? ` Calories come from your grams because you set carbs.${own.calories != null ? ' The calories you typed aren’t used.' : ''}` : ''}${targets.calories < day.calc.resting ? ` That is below your resting burn of ${whole(day.calc.resting)}.` : ''}`);
+  }
+  function show() {
+    const { targets } = day;
+    top.replaceChildren(h('p', { class: 'big' }, whole(targets.calories)), h('p', { class: 'bigword' }, 'calories'), h('p', { class: 'soft' }, dayTitle(day.sessions)),
+      h('div', { class: 'macros' }, MACROS.map(([k, label]) => h('div', {}, label, h('div', {}, h('b', {}, `${grams(targets[k])} g`))))),
+      ...(ownText(day.own) ? [h('p', { class: 'soft mine' }, ownText(day.own))] : []));
+    notes.replaceChildren(...[
+      shortText(day),
+      day.calc.floored && ownKeys(day.own).length === 0 && 'This day came out below your resting burn, so the target stops there.',
+      targets.calories < day.calc.resting && `You set this below your resting burn of ${whole(day.calc.resting)}. That is very low, so go easy with it.`,
+    ].filter(Boolean).map((text) => h('p', { class: 'note' }, text)));
+    how.replaceChildren(breakdown(day));
+    for (const k of NUMBERS) boxes[k].placeholder = grams(finish(day.calc)[`targets`][k]);
+    weekly.replaceChildren(...(day.custom && !past ? [h('button', { type: 'button', class: 'x', onclick: guard(async () => { await keep(again({ custom: false })); dirty = false; await refresh(); toast('Back to your weekly schedule'); }, 'Not saved. Try again.') }, 'Use my weekly schedule for this day')] : []));
+    reset.hidden = !Object.keys(day.own).length;
+    preview();
+  }
+  const reset = h('button', { class: 'btn', type: 'button', onclick: guard(async () => {
+    await keep(again({ own: {} }));
+    for (const k of NUMBERS) boxes[k].value = '';
+    clearErrors(form); preview(); dirty = false;
+    toast('Reset to calculated');
+  }, 'Not saved. Try again.') }, 'Reset to calculated');
+  const form = h('form', { novalidate: true, onsubmit: guard(async (event) => {
+    event.preventDefault();
+    clearErrors(form);
+    const typed = readNumbers(form, NUMBERS);
+    if (!typed) return;
+    const own = Object.fromEntries(Object.entries(typed).filter(([, n]) => n != null));
+    if (own.carbs != null) delete own.calories; // the grams decide
+    if (own.calories === 0) return showError(form, 'calories', 'Enter more than 0 calories, or leave it empty.');
+    const { targets, short } = finish(day.calc, own);
+    if (short) return showError(form, own.calories != null ? 'calories' : own.protein != null ? 'protein' : 'fat', `Not saved: carbs would go below zero. ${shortText({ short }).replace('this day’s target, so carbs are 0', 'the target')}`);
+    if (targets.calories > 20000) return showError(form, 'calories', 'That is more than 20,000 calories. Check the numbers.');
+    await keep(again({ own }));
+    if (own.carbs != null) boxes.calories.value = '';
+    preview(); dirty = false;
+    toast(Object.keys(own).length ? 'Your numbers are saved' : 'Using the calculated numbers');
+  }, 'Not saved. Try again.') },
+  h('p', { class: 'soft' }, 'For this day only. Leave a box empty to use the calculated number shown in it. Carbs fill what is left, unless you set them too.'),
+  h('div', { class: 'two' }, h('label', {}, h('span', {}, 'Calories'), boxes.calories), ...[['protein', 'Protein (g)'], ['fat', 'Fat (g)'], ['carbs', 'Carbs (g)']].map(([k, label]) => h('label', {}, h('span', {}, label), boxes[k]))),
+  result,
+  h('button', { class: 'btn main', type: 'submit' }, 'Save my numbers'), reset);
+  const editor = sessionEditor(profile, day.sessions, (sessions) => keep(again({ sessions, custom: true })));
+  show();
+  const near = (by) => shiftDay(date, by);
+  const canGoBack = near(-1) >= dayKey() || (await db.getDay(near(-1)))?.calc;
+  return [
+    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, `${dayName(date)}’s Targets`.replace(/^(\w{3}, .*)’s/, '$1:')), h('p', { class: 'soft' }, longDay(date)), top),
+    notes,
+    h('section', {}, h('h2', {}, 'Sessions'), editor, weekly),
+    h('section', {}, h('details', { class: 'fold', open: Object.keys(day.own).length > 0 }, h('summary', { class: 'open' }, 'Set your own numbers'), form),
+      h('details', { class: 'fold' }, h('summary', { class: 'open' }, 'How this was calculated'), how),
+      h('a', { class: 'open', href: '#week' }, 'Weekly schedule'), h('a', { class: 'open', href: '#profile' }, 'Your profile')),
+    h('div', { class: 'btns pair' }, canGoBack ? h('a', { class: 'btn', href: `#plan/${near(-1)}` }, dayName(near(-1))) : null, near(1) <= shiftDay(dayKey(), 14) && h('a', { class: 'btn', href: `#plan/${near(1)}` }, near(1) === shiftDay(dayKey(), 1) ? 'Tomorrow' : dayName(near(1)))),
+  ];
+}
+
+async function profileScreen() {
+  const profile = await inTurn(settle);
+  const p = profile ?? { goal: 'slow', steps: 'unknown', proteinPerKg: PER_KG.protein, fatPerKg: PER_KG.fat };
+  const chosen = { male: p.male, goal: p.goal, steps: p.steps };
+  const choice = (key, label, list) => {
+    const box = h('div', { class: 'pick', role: 'group', 'aria-label': label }, list.map(([value, name]) => h('button', { type: 'button', 'aria-pressed': String(chosen[key] === value), onclick: () => {
+      chosen[key] = value; dirty = true;
+      [...box.children].forEach((b, i) => b.setAttribute('aria-pressed', String(list[i][0] === value)));
+      box.parentElement.querySelector('.error')?.remove();
+    } }, name)));
+    return h('div', { class: 'field', 'data-field': key }, h('span', {}, label), box);
+  };
+  const save = guard(async (event) => {
+    event.preventDefault();
+    clearErrors(form);
+    if (chosen.male == null) {
+      const box = form.querySelector('[data-field=male]');
+      box.append(h('p', { class: 'error', role: 'alert' }, 'Choose one. The formula needs it.'));
+      return box.querySelector('button').focus();
+    }
+    const born = form.elements.born.value;
+    if (!isDay(born) || !between(ageOn(born, dayKey()), LIMITS.age)) return showError(form, 'born', isDay(born) && ageOn(born, dayKey()) < 18 ? 'These sums are only for adults, 18 and over.' : 'Enter your date of birth.');
+    const wants = { cm: 'your height in cm, like 175', kg: 'your weight in kg, like 80.5', bodyfat: 'body fat as a percentage from 3 to 60, or leave it empty', proteinPerKg: 'protein from 0.5 to 4 g per kg', fatPerKg: 'fat from 0.3 to 3 g per kg' };
+    const numbers = {};
+    for (const [key, what] of Object.entries(wants)) {
+      const n = readNumber(form.elements[key].value);
+      if (key === 'bodyfat' && n === null) { numbers[key] = null; continue; }
+      if (!between(n, LIMITS[key])) { form.querySelector('details').open ||= key.endsWith('PerKg'); return showError(form, key, `Enter ${what}.`); }
+      numbers[key] = n;
+    }
+    await saveProfile({ ...chosen, born, ...numbers });
+    dirty = false;
+    toast(profile ? 'Profile saved. Past days stay as they were.' : 'Saved. Now set your usual week.');
+    location.hash = profile ? '#settings' : '#week';
+  }, 'Profile not saved. Try again.');
+  const form = h('form', { novalidate: true, onsubmit: save },
+    choice('male', 'Sex (for the formula)', [[true, 'Male'], [false, 'Female']]),
+    h('label', {}, h('span', {}, 'Date of birth'), h('input', { name: 'born', type: 'date', value: p.born, max: dayKey(), min: '1900-01-01' })),
+    h('div', { class: 'two' }, numberField('Height', 'cm', p.cm, '(cm)'), numberField('Weight', 'kg', p.kg, '(kg)')),
+    numberField('Body fat', 'bodyfat', p.bodyfat, '(%, optional)'),
+    choice('goal', 'Goal', GOALS),
+    choice('steps', 'Average steps a day', STEPS),
+    h('details', { class: 'fold' }, h('summary', { class: 'open' }, 'Protein and fat per kg'),
+      h('div', { class: 'two' }, numberField('Protein', 'proteinPerKg', p.proteinPerKg, '(g per kg)'), numberField('Fat', 'fatPerKg', p.fatPerKg, '(g per kg)'))),
+    h('button', { class: 'btn main', type: 'submit' }, 'Save profile'));
+  return [
+    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Your Profile'), h('p', { class: 'soft' }, 'Used to work out your targets. It stays on this phone and in the backups you export.')),
+    profile?.offset ? h('p', { class: 'note' }, `Your targets include ${signed(profile.offset)} calories a day from your weight trend. `, h('button', { class: 'x', type: 'button', onclick: guard(async () => { await saveProfile({ offset: 0, since: dayKey() }); toast('Adjustment removed'); refresh(); }, 'Not saved. Try again.') }, 'Remove it')) : null,
+    form,
+  ];
+}
+
+const sessionsText = (sessions) => (sessions.length ? sessions.map((s) => `${s.name}, ${grams(s.minutes)} min`).join('; ') : 'Rest');
+async function weekScreen(which) {
+  const profile = await inTurn(settle);
+  if (!profile) return profileScreen();
+  if (WEEKDAYS[which]) {
+    const save = async (sessions) => saveProfile({ week: { ...(await db.getSetting('profile')).week, [which]: sessions } });
+    return [h('div', { class: 'head' }, h('h1', { tabindex: -1 }, WEEKDAYS[which]), h('p', { class: 'soft' }, `What you usually do on a ${WEEKDAYS[which]}. Days you changed yourself stay as they are.`)),
+      sessionEditor(profile, profile.week[which] ?? [], save)];
+  }
+  const order = [1, 2, 3, 4, 5, 6, 0]; // starts on Monday
+  const today = dayKey();
+  const caloriesOn = (n) => dayFrom(profile, shiftDay(today, (n - toDate(today).getDay() + 7) % 7), null).targets.calories;
+  const presets = presetsOf(profile);
+  const form = h('form', { novalidate: true, onsubmit: guard(async (event) => {
+    event.preventDefault();
+    clearErrors(form);
+    const next = {};
+    for (const p of presets) {
+      next[p.id] = {};
+      for (const [key, wrong] of [['minutes', 'Enter minutes from 1 to 600.'], ['met', 'Enter an effort from 1 to 20.']]) {
+        const n = readNumber(form.elements[`${p.id}-${key}`].value);
+        if (!between(n, LIMITS[key])) return showError(form, `${p.id}-${key}`, wrong);
+        next[p.id][key] = n;
+      }
+    }
+    await saveProfile({ presets: next });
+    dirty = false;
+    toast('Quick picks saved');
+  }, 'Not saved. Try again.') },
+  h('p', { class: 'soft' }, 'What each quick pick starts with. Sessions already in your week don’t change.'),
+  presets.map((p) => h('div', { class: 'field' }, h('span', {}, p.name), h('div', { class: 'two' }, numberField('Minutes', `${p.id}-minutes`, p.minutes), numberField('Effort (MET)', `${p.id}-met`, p.met)))),
+  h('button', { class: 'btn main', type: 'submit' }, 'Save quick picks'));
+  return [
+    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Weekly Schedule'), h('p', { class: 'soft' }, 'Your usual week. You can still change any single day from Today.')),
+    h('ul', { class: 'list days' }, order.map((n) => h('li', {}, h('a', { href: `#week/${n}` },
+      h('span', {}, h('span', { class: 'name' }, WEEKDAYS[n]), h('div', { class: 'detail' }, sessionsText(profile.week[n] ?? []))),
+      h('span', { class: 'cal' }, whole(caloriesOn(n)), h('small', {}, 'calories')))))),
+    h('details', { class: 'fold' }, h('summary', { class: 'open' }, 'Change the quick picks'), form),
+  ];
+}
+
+/* ---------- Morning weight ---------- */
+
+const kilos = (n) => `${n.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} kg`;
+// Everything the weight trend needs, and what it says.
+async function weightTrend() {
+  const [profile, weights, days, entries] = await Promise.all([inTurn(settle), db.allWeights(), db.allDays(), db.allEntries()]);
+  const today = dayKey();
+  const average = weekAverage(weights, today);
+  if (!profile) return { weights, average };
+  const eaten = new Map();
+  for (const e of entries) eaten.set(e.date, (eaten.get(e.date) ?? 0) + e.calories);
+  const trend = calibrate({ today, since: profile.since, weights, days: days.filter((d) => d.calc && d.date < today)
+    .map((d) => ({ date: d.date, calories: d.targets.calories, maintenance: d.calc.maintenance + d.calc.offset, eaten: eaten.get(d.date) ?? null })) });
+  return { profile, weights, average, trend, farOff: isFarOff(average, profile.kg) };
+}
+const aWeek = (n) => (Math.abs(n) < 0.05 ? 'no change' : `${n < 0 ? 'losing' : 'gaining'} ${grams(Math.abs(n))} kg a week`);
+function trendText(t) {
+  const compared = t.actual != null && `Your trend: ${aWeek(t.actual)}. Your targets aim for: ${aWeek(t.goal)}.`;
+  return {
+    none: 'Log your weight most mornings. After 3 weeks the app can check your targets against it.',
+    early: `${t.left === 1 ? '1 more day' : `${t.left} more days`} until the app can check your targets. The first week is ignored, because it is mostly water.`,
+    few: `There aren’t enough weigh-ins to check your targets yet: ${t.count} in the last few weeks. Aim for 4 or more a week.`,
+    food: `Your targets can’t be checked yet, because food was logged on only ${t.logged} of the last ${t.of} days.`,
+    drift: `${compared} You logged about ${whole(Math.abs(t.drift))} calories a day ${t.drift > 0 ? 'more' : 'less'} than your targets, so the targets themselves can’t be judged yet.`,
+    fine: `${compared} That is close, so nothing needs to change.`,
+    suggest: compared,
+  }[t.state];
+}
+
+async function weightScreen() {
+  const { profile, weights, average, trend, farOff } = await weightTrend();
+  const today = dayKey();
+  const now = weights.find((w) => w.date === today);
+  const before = weekAverage(weights, shiftDay(today, -7));
+  const form = h('form', { novalidate: true, onsubmit: guard(async (event) => {
+    event.preventDefault();
+    clearErrors(form);
+    const kg = readNumber(form.elements.kg.value);
+    if (!between(kg, LIMITS.kg)) return showError(form, 'kg', 'Enter your weight in kg, like 80.5.');
+    const date = form.elements.date.value;
+    if (!isDay(date) || date > dayKey()) return showError(form, 'date', 'Choose today or an earlier day.');
+    await db.putWeight({ date, kg, updatedAt: Date.now() });
+    dirty = false;
+    toast(`${kilos(kg)} saved for ${small(dayName(date)).replace(/^([a-z])(?=\w\w, )/, (c) => c.toUpperCase())}`);
+    if (!applyUpdate()) refresh();
+  }, 'Weight not saved. Try again.') },
+  h('div', { class: 'fit' }, numberField('Morning weight', 'kg', now?.kg, '(kg)'), h('label', {}, h('span', {}, 'Day'), h('input', { name: 'date', type: 'date', value: today, max: today }))),
+  h('button', { class: 'btn main', type: 'submit' }, 'Save weight'));
+  const act = (work, done) => guard(async () => { await work(); toast(done); await refresh(); }, 'Not saved. Try again.');
+  return [
+    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Weight'), h('div', { class: 'left' },
+      average.kg ? [h('p', { class: 'big' }, kilos(average.kg)), h('p', { class: 'bigword' }, '7-day average'),
+        h('p', { class: 'soft' }, [`From ${average.count} weigh-in${average.count === 1 ? '' : 's'}`, before.kg && (Math.abs(average.kg - before.kg) < 0.05 ? 'the same as the week before' : `${kilos(Math.abs(average.kg - before.kg))} ${average.kg < before.kg ? 'down' : 'up'} on the week before`)].filter(Boolean).join(', '))]
+        : h('p', { class: 'soft' }, weights.length ? 'No weigh-ins in the last 7 days.' : 'Weigh yourself in the morning, before you eat. The average hides the daily ups and downs.'))),
+    form,
+    profile && h('section', {}, h('h2', {}, 'Are your targets right?'), h('p', {}, trendText(trend)),
+      trend.state === 'suggest' && h('div', {}, h('p', {}, h('b', {}, `Suggestion: ${whole(Math.abs(trend.change))} calories a day ${trend.change < 0 ? 'less' : 'more'}.`), ' It changes today and the days after, and only if you accept.'),
+        h('div', { class: 'btns' }, h('button', { class: 'btn main', type: 'button', onclick: act(() => saveProfile({ offset: profile.offset + trend.change, since: dayKey(), asked: dayKey() }), 'Targets changed') }, `${trend.change < 0 ? 'Take off' : 'Add'} ${whole(Math.abs(trend.change))} a day`),
+          h('button', { class: 'btn', type: 'button', onclick: guard(async () => { await saveProfile({ asked: dayKey() }); toast('Nothing changed'); location.hash = '#today'; }, 'Not saved. Try again.') }, 'Not now'))),
+      farOff && h('div', {}, h('p', {}, h('b', {}, `Your average is ${kilos(Math.abs(average.kg - profile.kg))} ${average.kg < profile.kg ? 'below' : 'above'} the weight in your profile.`), ' It’s worth working your targets out again.'),
+        h('div', { class: 'btns' }, h('button', { class: 'btn main', type: 'button', onclick: act(() => saveProfile({ kg: Math.round(average.kg * 10) / 10 }), 'Targets worked out again') }, `Use ${kilos(average.kg)}`)))),
+    weights.length > 0 && h('section', {}, h('h2', {}, 'Weigh-ins'), h('ul', { class: 'words' }, [...weights].reverse().slice(0, 60).map((w) => h('li', {}, h('span', {}, h('span', { class: 'name' }, kilos(w.kg)), h('div', { class: 'detail' }, dayName(w.date))),
+      h('button', { class: 'x', type: 'button', 'aria-label': `Delete the weigh-in for ${longDay(w.date)}`, onclick: guard(async () => {
+        await db.deleteWeight(w.date); await refresh();
+        toast('Weigh-in deleted', { label: 'Undo', run: guard(async () => { await db.putWeight(w); refresh(); }, 'Not saved. Try again.') });
+      }, 'Not deleted. Try again.') }, 'Delete'))))),
+  ];
 }
 
 /* ---------- Add Food and Edit Food ---------- */
@@ -900,7 +1278,7 @@ const leftText = (n) => {
 };
 
 async function suggestData() {
-  const [targets, entries, last] = await Promise.all([db.getSetting('targets'), db.entriesOn(dayKey()), db.getSetting('suggest')]);
+  const [{ targets }, entries, last] = await Promise.all([planOn(dayKey()), db.entriesOn(dayKey()), db.getSetting('suggest')]);
   return { targets, entries, eaten: totalsOf(entries), wish: { kind: 'either', quick: false, easy: false, whole: false, ...last, meal: chosenMeal() } };
 }
 const noTargets = () => [
@@ -1267,13 +1645,16 @@ async function restaurantsScreen(where = 'meal') {
 /* ---------- History ---------- */
 
 async function historyScreen() {
-  const [entries, targets] = await Promise.all([db.allEntries(), db.getSetting('targets')]);
+  const [entries, targets, profile, kept] = await Promise.all([db.allEntries(), db.getSetting('targets'), inTurn(settle), db.allDays()]);
+  const plans = new Map(kept.map((d) => [d.date, d]));
   const days = new Map();
   for (const e of entries) days.set(e.date, [...(days.get(e.date) ?? []), e]);
   const sorted = [...days].sort(([a], [b]) => (a < b ? 1 : -1)).map(([date, list]) => ({ date, list, total: totalsOf(list) }));
-  const goal = targets?.calories || Math.max(0, ...sorted.map((d) => d.total.calories)); // with no target, bars compare with the biggest day
+  const biggest = Math.max(0, ...sorted.map((d) => d.total.calories));
+  // Each day against its own target. With no target, bars compare with the biggest day.
+  const goalOn = (date) => (profile && date >= dayKey() ? dayFrom(profile, date, plans.get(date)) : plans.get(date))?.targets.calories || targets?.calories || biggest;
   const page = [h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'History'),
-    sorted.length > 0 && h('p', { class: 'soft' }, `${targets?.calories ? `Each bar fills up at ${whole(goal)} calories. ` : ''}Tap a day to see its foods.`))];
+    sorted.length > 0 && h('p', { class: 'soft' }, `${profile ? 'Each bar fills up at that day’s target. ' : targets?.calories ? `Each bar fills up at ${whole(targets.calories)} calories. ` : ''}Tap a day to see its foods.`))];
   if (!sorted.length) {
     page.push(h('p', { class: 'empty soft' }, 'No days yet. Each day you log food will show up here.'), h('a', { class: 'btn main', href: '#add' }, 'Add food'));
   }
@@ -1290,7 +1671,7 @@ async function historyScreen() {
       h('span', {}, h('span', { class: 'name' }, dayName(date)),
         h('div', { class: 'detail' }, MACROS.map(([k, label]) => `${label} ${whole(total[k])}`).join(', '))),
       h('span', { class: 'cal' }, whole(total.calories), h('small', {}, 'calories')),
-      dayBar(total.calories, goal))));
+      dayBar(total.calories, goalOn(date)))));
   }
   return page;
 }
@@ -1298,7 +1679,8 @@ async function historyScreen() {
 /* ---------- Settings ---------- */
 
 async function settingsScreen() {
-  const [targets, lastBackup, version] = await Promise.all([db.getSetting('targets'), db.getSetting('lastBackup'), appVersion()]);
+  const [targets, lastBackup, version, profile, weights] = await Promise.all([db.getSetting('targets'), db.getSetting('lastBackup'), appVersion(), db.getSetting('profile'), db.allWeights()]);
+  const lately = weekAverage(weights, dayKey());
 
   const saveTargets = guard(async (event) => {
     event.preventDefault();
@@ -1402,7 +1784,11 @@ async function settingsScreen() {
   return [
     h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Settings')),
     installNote(),
-    h('section', {}, h('h2', {}, 'Daily targets'), h('p', { class: 'soft' }, 'Enter the grams you’re aiming for each day.'), form),
+    profile ? h('section', {}, h('h2', {}, 'Daily targets'), h('p', { class: 'soft' }, 'Worked out from your profile and how hard each day is.'),
+      h('a', { class: 'open', href: `#plan/${dayKey()}` }, 'Today’s targets'), h('a', { class: 'open', href: '#week' }, 'Weekly schedule'),
+      h('a', { class: 'open', href: '#profile' }, 'Your profile'), h('a', { class: 'open', href: '#weight' }, `Weight${lately.kg ? `: ${kilos(lately.kg)} on average` : ''}`))
+      : h('section', {}, h('h2', {}, 'Daily targets'), h('p', { class: 'soft' }, 'Have them worked out from how hard your day is, or enter the grams yourself.'),
+        h('a', { class: 'btn', style: 'margin-top:.875rem', href: '#profile' }, 'Work out my targets for me'), form),
     h('section', {}, h('h2', {}, 'Colours'), h('p', { class: 'soft' }, 'Tap one to change the whole app. Light or dark follows your phone.'), colours),
     h('section', { id: 'leaveout' }, h('h2', {}, 'Suggest a meal'),
       h('p', { class: 'soft' }, 'Turn off restaurants you never go to.'), places,
@@ -1410,7 +1796,7 @@ async function settingsScreen() {
         h('p', { class: 'soft' }, 'Hides any meal with that word in its name or ingredients.'),
         h('p', { class: 'note' }, 'This is for foods you don’t like. Don’t rely on it for allergies: restaurants don’t list everything that is in an item.'))),
     h('section', {}, h('h2', {}, 'Backup'),
-      h('p', {}, 'Your food, saved meals, scanned foods and choices for Suggest a meal are only on this phone. Export a backup now and then, and keep the file somewhere safe.'),
+      h('p', {}, 'Your food, saved meals, scanned foods, targets, weight and choices for Suggest a meal are only on this phone. Export a backup now and then, and keep the file somewhere safe.'),
       h('p', { class: 'soft' }, lastBackup ? `Last export: ${longDay(dayKey(new Date(lastBackup)))}` : 'You have not exported a backup yet.'),
       h('div', { class: 'btns' },
         h('button', { class: 'btn', type: 'button', onclick: guard(exportBackup, 'Export failed. Try again.') }, 'Export Backup'),
@@ -1429,8 +1815,9 @@ async function settingsScreen() {
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 async function exportBackup() {
-  const [entries, meals, scanned, targets, leaveOut] = await Promise.all([db.allEntries(), db.allMeals(), db.allScanned(), db.getSetting('targets'), db.getSetting('leaveOut')]);
-  const data = { app: APP, format: 4, exportedAt: new Date().toISOString(), targets: targets ?? null, leaveOut: leaveOut ?? null, entries, meals, scanned };
+  const profile = await inTurn(settle);
+  const [entries, meals, scanned, targets, leaveOut, days, weights] = await Promise.all([db.allEntries(), db.allMeals(), db.allScanned(), db.getSetting('targets'), db.getSetting('leaveOut'), db.allDays(), db.allWeights()]);
+  const data = { app: APP, format: 5, exportedAt: new Date().toISOString(), targets: targets ?? null, leaveOut: leaveOut ?? null, profile: profile ?? null, entries, meals, scanned, days, weights };
   const file = new File([JSON.stringify(data, null, 2)], `calorie-backup-${dayKey()}.json`, { type: 'application/json' });
   let shared = false;
   // iPhone Home Screen apps save files most reliably from the share sheet ("Save to Files").
@@ -1509,6 +1896,34 @@ function cleanBuild(b) {
   const eaten = shop && Number.isInteger(b.eaten) && b.eaten > 0 && b.eaten <= 20 && { eaten: b.eaten }; // slices of a pizza
   return { ...(shop ? { shop: b.shop, size: b.size, ...eaten, ...(start && { menu: start }), ...(aside && good(aside) && { aside: Object.fromEntries(aside) }) } : { size: b.size, menu: b.menu }), parts: Object.fromEntries(parts) };
 }
+const cleanSessions = (list) => (Array.isArray(list) ? list : []).slice(0, 6).map((s) => {
+  const name = cleanText(s?.name, 40);
+  return name && between(s.met, LIMITS.met) && between(s.minutes, LIMITS.minutes) ? { name, met: s.met, minutes: s.minutes, ...(s.custom === true && { custom: true }) } : null;
+}).filter(Boolean);
+// The parts of a profile the sums use; null if one of them can't be right.
+function cleanWho(w) {
+  if (!w || typeof w.male !== 'boolean' || !['cm', 'kg', 'proteinPerKg', 'fatPerKg'].every((k) => between(w[k], LIMITS[k]))) return null;
+  if (!GOALS.some(([k]) => k === w.goal) || !STEPS.some(([k]) => k === w.steps)) return null;
+  return { male: w.male, cm: w.cm, kg: w.kg, bodyfat: between(w.bodyfat, LIMITS.bodyfat) ? w.bodyfat : null, steps: w.steps, goal: w.goal, proteinPerKg: w.proteinPerKg, fatPerKg: w.fatPerKg, offset: between(w.offset, [-2000, 2000]) ? w.offset : 0 };
+}
+function cleanProfile(p) {
+  const who = cleanWho(p);
+  if (!who || !isDay(p.born) || !between(ageOn(p.born, dayKey()), LIMITS.age)) return null;
+  const day = (d) => (isDay(d) && d <= dayKey() ? d : dayKey());
+  const presets = Object.fromEntries(PRESETS.filter(([k]) => between(p.presets?.[k]?.met, LIMITS.met) && between(p.presets[k].minutes, LIMITS.minutes)).map(([k]) => [k, { met: p.presets[k].met, minutes: p.presets[k].minutes }]));
+  return { ...who, born: p.born, week: Object.fromEntries(WEEKDAYS.map((_, i) => [i, cleanSessions(p.week?.[i])])), presets, since: day(p.since), settled: day(p.settled), ...(isDay(p.asked) && { asked: p.asked }), updatedAt: cleanTime(p.updatedAt) };
+}
+// A day keeps its own results, so they are read back as they were and not worked out again.
+function cleanDay(d) {
+  const who = cleanWho(d?.who);
+  const numbers = (from, keys) => { const out = Object.fromEntries(keys.map((k) => [k, from?.[k]])); return Object.values(out).every((n) => Number.isFinite(n) && Math.abs(n) <= MAX) ? out : null; };
+  const calc = numbers(d?.calc, ['resting', 'factor', 'baseline', 'burn', 'maintenance', 'change', 'offset', 'calories', 'protein', 'fat']);
+  const targets = numbers(d?.targets, NUMBERS);
+  if (!who || !isDay(d.date) || !between(d.who.age, LIMITS.age) || !calc || !targets || NUMBERS.some((k) => targets[k] < 0)) return null;
+  const own = Object.fromEntries(NUMBERS.filter((k) => cleanNumber(d.own?.[k]) != null).map((k) => [k, d.own[k]]));
+  return { date: d.date, who: { ...who, age: d.who.age }, sessions: cleanSessions(d.sessions), custom: d.custom === true, own, calc: { ...calc, check: cleanNumber(d.calc.check), floored: d.calc.floored === true }, targets, short: cleanNumber(d.short) ?? 0, updatedAt: cleanTime(d.updatedAt) };
+}
+const cleanWeight = (w) => (isDay(w?.date) && w.date <= dayKey() && between(w.kg, LIMITS.kg) ? { date: w.date, kg: w.kg, updatedAt: cleanTime(w.updatedAt) } : null);
 const cleanTime = (n) => (Number.isFinite(n) && n > 0 ? Math.min(n, Date.now()) : 1);
 function cleanEntry(e) {
   if (!e || typeof e.id !== 'string' || !/^[\w-]{1,64}$/.test(e.id) || typeof e.name !== 'string' || !e.name.trim()) return null;
@@ -1526,18 +1941,22 @@ async function importBackup(file) {
   if (data?.app !== APP || !Array.isArray(data.entries)) {
     return toast('That isn’t a Calorie Tracker backup. Nothing was changed.');
   }
-  if (![1, 2, 3, 4].includes(data.format)) return toast('That backup is from a newer version. Go online, reopen the app, then try again.');
+  if (![1, 2, 3, 4, 5].includes(data.format)) return toast('That backup is from a newer version. Go online, reopen the app, then try again.');
   const entries = data.entries.map(cleanEntry).filter(Boolean);
   const givenMeals = Array.isArray(data.meals) ? data.meals : []; // backups from version 1 have none
   const meals = givenMeals.map(cleanMeal).filter(Boolean);
   const givenScanned = Array.isArray(data.scanned) ? data.scanned : []; // new in format 3
   const scanned = givenScanned.map(cleanScanned).filter(Boolean);
+  const [givenDays, givenWeights] = [data.days, data.weights].map((x) => (Array.isArray(x) ? x : [])); // new in format 5
+  const days = givenDays.map(cleanDay).filter(Boolean);
+  const weights = givenWeights.map(cleanWeight).filter(Boolean);
+  await inTurn(settle); // days that have ended keep the numbers they had here
   const t = data.targets;
   const targets = t && typeof t === 'object'
     ? { ...Object.fromEntries(['calories', 'protein', 'carbs', 'fat'].map((k) => [k, cleanNumber(t[k])])), updatedAt: cleanTime(t.updatedAt) }
     : null;
-  const { added, updated } = await db.mergeBackup(entries, meals, scanned, targets, cleanLeaveOut(data.leaveOut)); // leaveOut is new in format 4
-  const skipped = data.entries.length - entries.length + givenMeals.length - meals.length + givenScanned.length - scanned.length;
+  const { added, updated } = await db.mergeBackup({ entries, meals, scanned, targets, leaveOut: cleanLeaveOut(data.leaveOut), days, weights, profile: cleanProfile(data.profile) }); // leaveOut is new in format 4
+  const skipped = data.entries.length - entries.length + givenMeals.length - meals.length + givenScanned.length - scanned.length + givenDays.length - days.length + givenWeights.length - weights.length;
   dirty = false;
   await refresh();
   toast(`Import done: ${added} added, ${updated} updated${skipped ? `, ${skipped} unreadable and skipped` : ''}.`);
@@ -1587,6 +2006,10 @@ async function draw() {
     else if (route === 'restaurants') { tab = 'meals'; page = await restaurantsScreen(); up = '#meal'; }
     else if (route === 'meal' || route === 'meals') { tab = 'meals'; up = route === 'meal' && draft ? draft.back : null; page = up ? await mealScreen() : await mealsScreen(); }
     else if (route === 'settings') { page = await settingsScreen(); up = arg === 'suggest' ? '#suggest' : null; }
+    else if (route === 'plan' && isDay(arg)) { tab = arg < dayKey() ? 'history' : 'today'; page = await planScreen(arg); up = arg < dayKey() ? `#day/${arg}` : '#today'; }
+    else if (route === 'profile') { tab = 'settings'; page = await profileScreen(); up = /^#plan\//.test(previous) ? previous : '#settings'; }
+    else if (route === 'week') { tab = 'settings'; page = await weekScreen(arg); up = arg ? '#week' : /^#plan\//.test(previous) ? previous : '#settings'; }
+    else if (route === 'weight') { const fromSettings = previous === '#settings'; tab = fromSettings ? 'settings' : 'today'; page = await weightScreen(); up = fromSettings ? '#settings' : '#today'; }
     else if (route === 'day' && isDay(arg)) { tab = arg === dayKey() ? 'today' : 'history'; page = await dayScreen(arg); up = '#history'; }
     else {
       const entry = route === 'edit' ? await db.getEntry(arg) : null;
