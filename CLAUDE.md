@@ -10,15 +10,16 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - Add Food and Saved Meals have "Create a meal". In there: "Build from a restaurant" (`#restaurants`) or "Add a food", then add it to the day or save it for next time.
 - In Add Food, search comes first; the boxes for typing numbers are tucked behind "Enter the numbers yourself".
 - Settings has six colour choices, kept on the phone (setting `theme`), not in backups.
-- Every screen above the five main ones has a back arrow at the top left (`up` in `draw()`). It warns before losing typed changes.
-- No accounts, no server, no tracking, nothing sent anywhere.
+- Every screen above the five main ones has a back arrow at the top left (`up` in `draw()`). It goes back at once and never asks, even with unsaved changes: the owner wants it that way.
+- Add Food and Add to Meal have "Scan a barcode" (`#scan`). A scanned food opens on the usual portion screen; if it isn't found or has gaps, the label screen (`#label`) says so and asks for the numbers.
+- No accounts, no server, no tracking. The only thing ever sent is a barcode number to Open Food Facts, when the owner scans one.
 
 ## Hard rules
-- Plain HTML, CSS and JavaScript. No build step, no frameworks, nothing loaded from other websites.
+- Plain HTML, CSS and JavaScript. No build step, no frameworks, nothing loaded from other websites, except the Open Food Facts answer to a scanned barcode. The barcode reader is a copy in `lib/zxing` (zxing-wasm 3.1.9, unchanged, with its licences), because Safari has none built in.
 - GitHub Pages serves the root of `main` at `/calorie-tracker/`. Use relative links only (`css/styles.css`, never `/css/styles.css`). Keep `.nojekyll`.
 - **Raise `VERSION` in `sw.js` by 1 with every change to the app**, or phones will not get it. List any new app file in `FILES` there too.
 - **Never lose saved food.** It lives in IndexedDB (`js/db.js`), database `calorie-tracker`. Do not rename the database or its stores. To change its shape, raise `DB_VERSION` and add a new step to `upgrade()`; never edit or remove an old step, and never clear data.
-- Old backups must always import. If the backup format changes, raise `format` and keep reading older ones (now format 2, which added saved meals and sources). Import merges, newest item wins, and removes nothing.
+- Old backups must always import. If the backup format changes, raise `format` and keep reading older ones (now format 3: 2 added saved meals and sources, 3 added scanned foods). Import merges, newest item wins, and removes nothing.
 - Other sites share this `github.io` address, so only touch caches starting with `calorie-tracker-v`, and never clear all storage.
 - An update must not reload the page while something typed is unsaved (`dirty` in `js/app.js`).
 - Put text on the page with the `h()` helper, never `innerHTML`.
@@ -36,6 +37,13 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - If a restaurant's own numbers for an ingredient don't add up, copy them as published and let the script flag them ("This number looks wrong"). Leave out only the impossible ones, and say so in the restaurant's `notes`. Never correct them.
 - Pizza Pizza publishes only finished pizzas, and Harvey's site refuses automated visits, so they are not included.
 - Always show the source on foods, on logged entries and on meal items. If the owner changes the numbers, the source says so.
+- Scanned foods: Open Food Facts API v3.6, turned into the app's numbers only in `js/barcode.js`. Keep these rules, each came from a real product:
+  - Read `nutrition.input_sets`, never `aggregated_set`: it mixes in numbers guessed from the ingredients. Skip `estimate` sets, `value_computed`, and anything marked `~`.
+  - kcal only. If only kJ is given, divide by 4.184 and say so. If the kcal box clearly holds kJ, leave it out and ask.
+  - Per serving and per 100 stay separate, and each portion uses its own. If they disagree, keep the one that adds up. Never turn g into ml.
+  - A missing number stays unknown (`null`), never 0. Ask the owner for it.
+  - Open Food Facts must stay credited in Settings with a link and its licence. At most 15 lookups a minute; tests use saved answers in `tests/fixtures`, never the website.
+  - Scanned foods are kept in the `scanned` store (id = barcode), so they work offline. The phone is always asked first.
 - Everyday names: `tools/food_names.py` rewords Health Canada's names, never by hand in `foods.json`. One pattern for every food: what you would call it, then the details in brackets, with how it is cooked or stored first. `Banana, raw` is `Banana (raw)`; `Cheese, cheddar, reduced fat` is `Cheddar cheese (reduced fat)`. No two foods may share a name (the build stops). Never drop a word that changes which food it is. The official name stays in the data, on the food's screen and in the search.
 - After rebuilding the list, show the owner 10 random foods beside the original numbers. Update the source names in `js/foods.js` and Settings.
 - A logged or saved Subway order keeps its choices in `build` (`{ size, menu, parts }`, using ingredient names as keys; the other restaurants use `{ shop, size, parts }`) so it can be changed later. Backups must carry it.
@@ -47,13 +55,14 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - The signature is the coloured top (`.head`) on every screen: on Today it holds what is left, a bar for the day's calories and three thinner meters, on Add Food the search box. Everything under it stays plain: thin lines, no cards.
 - Each colour choice is two colours at the top of `css/styles.css` (`-top` for the top, `-pop` for main buttons and meters); the rest is mixed from them, for light and dark. Names are in `THEMES` in `js/app.js`. The tests check that text is readable in all of them. Not blue with yellow: the owner said it looks like IKEA.
 - The same calorie bar (`dayBar`) is on every day in History. It fills at the target; anything over is split off in another colour.
+- In the order builders only one section is open at a time; opening one closes the others, and its heading stays where it was tapped.
 - The total and the main button of an order stay at the bottom of the screen (`.dock`).
 - Plain sentence-case wording. The font is Schibsted Grotesk, stored in `fonts/`.
 
 ## Testing
 - Run `node tests/test.cjs` before every commit (needs Playwright with Chromium). Add a folder name to save screenshots: `node tests/test.cjs /tmp/shots`. Look at them after visual changes.
-- It runs at phone size under `/calorie-tracker/` and covers offline use, updates, backups, the food list, the Subway builder, the other restaurants, Domino's and JJ Bean, the back arrow, saved meals, the colours, words being cut off, and updating from version 1 with food already logged. Keep its parts independent so they run side by side.
-- It uses Chromium only. iPhone behaviour (share sheet for export, Home Screen install) has to be checked on a real phone.
+- It runs at phone size under `/calorie-tracker/` and covers offline use, updates, backups, the food list, the Subway builder, the other restaurants, Domino's and JJ Bean, the back arrow, saved meals, the scanner (with a pretend camera), the colours, words being cut off, and updating from versions 1 and 5 with food already logged. Keep its parts independent so they run side by side.
+- It uses Chromium only. iPhone behaviour (share sheet for export, Home Screen install, the camera) has to be checked on a real phone.
 
 ## Files
-- `index.html` page frame and tabs; `js/app.js` screens; `js/foods.js` food list search and portions; `tools/` makes the food list and its names; `js/db.js` saved data; `data/foods.json` the food list; `data/restaurants.json` the other restaurants; `data/menus.json` finished menu items; `sw.js` offline and updates; `manifest.webmanifest` and `icons/` install details.
+- `index.html` page frame and tabs; `js/app.js` screens; `js/foods.js` food list search and portions; `tools/` makes the food list and its names; `js/barcode.js` camera and Open Food Facts; `lib/zxing` barcode reader; `js/db.js` saved data; `data/foods.json` the food list; `data/restaurants.json` the other restaurants; `data/menus.json` finished menu items; `sw.js` offline and updates; `manifest.webmanifest` and `icons/` install details.

@@ -2,8 +2,9 @@ import * as db from './db.js';
 import {
   loadFoods, searchFoods, portionsOf, amountOf, portionText,
   SIZES, PART_GROUPS, LEVELS, SALAD_BASE, WRAP_BREAD, ITALIAN, sizeOfMenu, partsIn, recipeParts, totalOfBuild, howMuch, describeBuild,
-  isShop, loadShops, helping, looksWrong, totalOfOrder, describeOrder,
+  scannedFood, isShop, loadShops, helping, looksWrong, totalOfOrder, describeOrder,
 } from './foods.js';
+import { tidyCode, typedCode, startCamera, stopCamera, askOpenFoodFacts, isComplete, labelStart, fromLabel, scannedPortions } from './barcode.js';
 
 const APP = 'calorie-tracker';
 const MACROS = [['protein', 'Protein'], ['carbs', 'Carbs'], ['fat', 'Fat']];
@@ -78,7 +79,6 @@ function readNumber(text) {
 }
 
 let toastTimer;
-let leaving = false; // true while the message is "This isn’t saved yet", which is over once the screen changes
 function toast(message, action) {
   clearTimeout(toastTimer);
   $toast.replaceChildren(h('span', {}, message));
@@ -86,7 +86,6 @@ function toast(message, action) {
     $toast.append(h('button', { type: 'button', onclick: () => { $toast.hidden = true; action.run(); } }, action.label));
   }
   $toast.hidden = false;
-  leaving = Boolean(action?.leaving);
   toastTimer = setTimeout(() => { $toast.hidden = true; }, action ? 8000 : 4000);
 }
 
@@ -191,6 +190,7 @@ async function foodScreen(entry, where) {
   const forMeal = where === 'meal';
   let from = entry; // where the numbers came from: this entry, or an earlier one tapped under "Eaten before"
   const past = entry ? [] : recentFoods(await db.allEntries());
+  const scanned = entry ? [] : (await db.allScanned()).map(scannedFood);
   const back = (day) => { location.hash = day === dayKey() ? '#today' : `#day/${day}`; };
   if (!entry && !look.keep) Object.assign(look, { text: look.open, open: '', shown: PAGE, scroll: 0 });
   look.keep = false;
@@ -262,18 +262,21 @@ async function foodScreen(entry, where) {
     const typed = look.text.trim();
     const small = typed.toLowerCase();
     const eaten = past.filter((p) => p.name.toLowerCase().includes(small) && p.name.toLowerCase() !== small).slice(0, typed ? 3 : 5);
-    const found = foods && typed.length > 1 ? searchFoods(foods.all, typed) : [];
+    const found = typed.length > 1 ? searchFoods([...scanned, ...(foods?.all ?? [])], typed) : [];
     const places = typed.length > 1 ? shops.filter((s) => s.name.toLowerCase().startsWith(small) || small.startsWith(s.name.toLowerCase())) : [];
+    const none = typed.length > 1 && foods && !found.length && !places.length;
     const left = found.length - look.shown;
     results.replaceChildren(...[
+      typed.length < 2 && scanButton(where),
       eaten.length > 0 && h('div', { class: 'past' }, h('small', { class: 'soft' }, 'Eaten before'),
         eaten.map((p) => h('button', { type: 'button', onclick: () => pick(p) }, h('span', { class: 'name' }, p.name), h('span', { class: 'cal' }, whole(p.calories))))),
       ...places.map((s) => h('a', { class: 'btn', href: `#build/${s.id}/${where}` }, `Build a ${s.name} order`)),
       found.length > 0 && h('ul', { class: 'list days', 'aria-label': 'Foods found' }, found.slice(0, look.shown).map((f) => h('li', {}, h('a', { href: `#food/${f.id}/${where}` },
-        h('span', {}, foodName(f.name), h('div', { class: 'detail' }, f.from === 'subway' ? `Subway Canada: ${f.group}` : f.place ? `${f.place} Canada: ${f.group}` : 'Health Canada')),
+        h('span', {}, foodName(f.name), h('div', { class: 'detail' }, f.from === 'scanned' ? 'Scanned by you' : f.from === 'subway' ? `Subway Canada: ${f.group}` : f.place ? `${f.place} Canada: ${f.group}` : 'Health Canada')),
         h('span', { class: 'cal' }, whole(f.calories), h('small', {}, `per ${f.kind === 2 ? '6 inch' : f.per.split(' (')[0]}`)))))),
       left > 0 && h('button', { class: 'btn', type: 'button', onclick: () => { look.shown += PAGE * 4; showResults(); } }, `Show more (${whole(left)} left)`),
-      foods && typed.length > 1 && !found.length && !places.length && h('p', { class: 'soft plainweight' }, 'No match in the food list. Try fewer or simpler words, or enter the numbers yourself.'),
+      none && h('p', { class: 'soft plainweight' }, 'No match in the food list. Try fewer or simpler words, scan the barcode, or enter the numbers yourself.'),
+      none && scanButton(where),
       failed && h('p', { class: 'soft plainweight' }, 'The food list couldn’t be opened. Go online and reopen the app to search it. You can still enter the numbers yourself.'),
       typed.length < 2 && !forMeal && mealButton(where),
     ].filter(Boolean));
@@ -337,7 +340,9 @@ function origin(from, numbers, newName) {
 /* ---------- Built-in food list ---------- */
 
 async function foodDetailScreen(id, where) {
-  const food = (await loadFoods()).byId.get(id);
+  const code = id?.match(/^barcode-(\d+)$/)?.[1];
+  const kept = code && await db.getScanned(code);
+  const food = kept ? scannedFood(kept) : code ? null : (await loadFoods()).byId.get(id);
   if (!food) return foodScreen(null, where);
   const portions = portionsOf(food);
   const wantsFootlong = /foot/i.test(look.text) && portions.findIndex((p) => p.label.startsWith('Footlong'));
@@ -356,9 +361,9 @@ async function foodDetailScreen(id, where) {
     const n = readCount();
     const a = n && amountOf(food, chosen(), n);
     calories.textContent = a ? whole(a.calories) : '–';
-    trio.replaceChildren(...MACROS.map(([k, label]) => h('div', {}, h('b', {}, label), h('span', {}, a ? `${grams(a[k])} g` : '–'))));
+    trio.replaceChildren(...MACROS.map(([k, label]) => h('div', {}, h('b', {}, label), h('span', {}, a && a[k] != null ? `${grams(a[k])} g` : '–'))));
   };
-  const relabel = () => { countLabel.textContent = chosen().grams ? 'How many grams' : 'How many'; full.hidden = chosen().label.length < 30; full.textContent = chosen().label; };
+  const relabel = () => { countLabel.textContent = !chosen().grams ? 'How many' : chosen().unit === 'ml' ? 'How many ml' : 'How many grams'; full.hidden = chosen().label.length < 30; full.textContent = chosen().label; };
   const save = guard(async (event) => {
     event.preventDefault();
     clearErrors(form);
@@ -396,7 +401,7 @@ async function foodDetailScreen(id, where) {
     h('div', { class: 'head' }, h('h1', { tabindex: -1 }, food.name), h('p', { class: 'soft' }, food.from === 'subway' ? `Subway ${food.group.toLowerCase()}` : food.place ? `${food.place} ${food.group.toLowerCase()}` : food.group)),
     canBuild && h('a', { class: 'btn', style: 'margin-bottom:1rem', href: `#build/${food.id}/${where}` }, food.recipe.length ? 'Customize ingredients' : 'Add extras'),
     form,
-    h('div', { class: 'note published' }, h('b', {}, `Published numbers per ${food.per}`),
+    food.from === 'scanned' ? scannedNote(food, where) : h('div', { class: 'note published' }, h('b', {}, `Published numbers per ${food.per}`),
       h('p', {}, `${food.calories} calories, protein ${food.protein} g, carbs ${food.carbs} g, fat ${food.fat} g`),
       food.official && food.official !== food.name && h('p', {}, `Health Canada’s name: ${food.official}`),
       food.kind === 1 && h('p', {}, 'Subway says to double these for a footlong.'),
@@ -406,6 +411,147 @@ async function foodDetailScreen(id, where) {
       h('p', {}, `Source: ${food.source}`)),
   ];
 }
+
+/* ---------- Scan a barcode ---------- */
+
+const scanButton = (where) => h('a', { class: 'open', href: `#scan/${where}` }, 'Scan a barcode');
+const labelLink = (code, where, text) => h('a', { class: 'btn', href: `#label/${code}/${where}` }, text);
+
+// What a scanned food's numbers are and where they came from.
+function scannedNote(food, where) {
+  const line = (n) => `${whole(n.calories)} calories, ${MACROS.map(([k, label]) => `${label.toLowerCase()} ${n[k] == null ? 'not given' : `${grams(n[k])} g`}`).join(', ')}`;
+  return h('div', {}, h('div', { class: 'note published' },
+    food.serving && [h('b', {}, food.size?.label ?? '1 serving'), h('p', {}, line(food.serving))],
+    food.per100 && [h('b', { class: 'block' }, `Per 100 ${food.unit}`), h('p', {}, line(food.per100))],
+    food.notes.map((n) => h('p', {}, h('b', {}, n))),
+    food.source.startsWith('Open Food Facts') && h('p', {}, 'Open Food Facts is filled in by volunteers, so compare it with the label now and then.'),
+    h('p', {}, `Source: ${food.source}`)),
+  h('div', { class: 'btns' }, labelLink(food.code, where, 'Change the label numbers')));
+}
+
+let unsure = null; // { code, food, problem }: the last barcode that couldn't be looked up in full, for the label screen
+
+// Finds a barcode on this phone first, then at Open Food Facts, and opens the right screen for it.
+// The scanning screen is replaced, so the phone's own back swipe doesn't turn the camera on again.
+async function findBarcode(code, where) {
+  const from = location.hash;
+  const go = (hash) => { if (location.hash === from) { dirty = false; location.replace(hash); } }; // unless the owner went elsewhere meanwhile
+  const kept = await db.getScanned(code);
+  if (kept) return go(`#food/barcode-${code}/${where}`);
+  const { food, problem } = await askOpenFoodFacts(code);
+  if (food && isComplete(food)) {
+    const now = Date.now();
+    await db.putScanned({ ...food, createdAt: now, updatedAt: now });
+    return go(`#food/barcode-${code}/${where}`);
+  }
+  if (from.startsWith('#label') && problem && problem !== 'missing') return toast('Still can’t reach Open Food Facts.'); // and keep what was typed
+  unsure = { code, food: food ?? null, problem: problem ?? 'gaps' };
+  if (from === `#label/${code}/${where}`) return refresh();
+  go(`#label/${code}/${where}`);
+}
+
+function scanScreen(where) {
+  const video = h('video', { playsinline: true, autoplay: true, muted: true, 'aria-label': 'Camera' });
+  const box = h('div', { class: 'camera' }, video, h('i', {}));
+  const status = h('p', { class: 'soft', role: 'status' }, 'Starting the camera…');
+  const light = h('button', { class: 'btn', type: 'button', hidden: true, 'aria-pressed': 'false' }, 'Turn the light on');
+  const search = guard(async (code) => {
+    stopCamera();
+    box.hidden = light.hidden = true;
+    status.textContent = `Looking up ${code}…`;
+    submit.disabled = true;
+    try { await findBarcode(code, where); } finally { submit.disabled = false; }
+  }, 'That didn’t work. Try again.');
+  const submit = h('button', { class: 'btn', type: 'submit' }, 'Look up this number');
+  const form = h('form', { novalidate: true, onsubmit: (event) => {
+    event.preventDefault();
+    clearErrors(form);
+    const code = typedCode(form.elements.code.value);
+    if (!code) return showError(form, 'code', 'That isn’t a full barcode number. Type every digit, including the small ones at each end.');
+    search(code);
+  } }, field('Or type the number under the barcode', 'code', '', null, { inputmode: 'numeric', maxlength: 20 }), submit);
+
+  const start = async () => {
+    if (!video.isConnected) return;
+    try {
+      const track = await startCamera(video, (code) => { navigator.vibrate?.(60); search(code); });
+      if (!track) return;
+      status.textContent = 'Hold the barcode inside the frame, about a hand’s length away.';
+      if (!track.getCapabilities?.().torch) return;
+      let on = false;
+      light.hidden = false;
+      light.onclick = guard(async () => {
+        await track.applyConstraints({ advanced: [{ torch: !on }] });
+        on = !on;
+        light.textContent = on ? 'Turn the light off' : 'Turn the light on';
+        light.setAttribute('aria-pressed', String(on));
+      }, 'The light didn’t turn on.');
+    } catch (err) {
+      console.warn('Camera', err);
+      box.hidden = true;
+      status.textContent = err.name === 'NotAllowedError'
+        ? `The camera is turned off for this app. ${isIOS ? 'Go back and tap Scan a barcode again, then tap Allow. If you’re not asked, open your iPhone’s Settings, then Apps, Safari, Camera, and choose Ask or Allow.' : 'Touch and hold the app’s icon, tap App info, then Permissions, and allow the camera. In Chrome, tap the icon beside the address, then Permissions.'} You can also type the number below.`
+        : err.name === 'NotFoundError' ? 'No camera was found. Type the number below instead.' : 'The camera didn’t start. Close other apps that use it and try again, or type the number below.';
+    }
+  };
+  setTimeout(start); // once this screen is on the page
+  return [h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Scan a Barcode')), h('div', { class: 'scan' }, box, status, light), form];
+}
+
+const PROBLEMS = {
+  missing: 'Open Food Facts doesn’t have this barcode yet. Type in the numbers from the label and the app will remember them.',
+  offline: 'This barcode couldn’t be looked up, because the app can’t reach Open Food Facts right now. Try again when you’re online, or type in the numbers from the label.',
+  busy: 'Open Food Facts isn’t answering right now. Try again in a minute, or type in the numbers from the label.',
+};
+// Typing in what the label says, when a barcode isn't known or some of its numbers are missing.
+async function labelScreen(code, where) {
+  const kept = await db.getScanned(code);
+  const about = unsure?.code === code && !kept ? unsure : null;
+  const food = kept ?? about?.food ?? null;
+  const { amount, unit, numbers } = labelStart(food);
+  const missing = [!food?.name && 'name', ...NUMBERS.map((k) => numbers[k] == null && k)].filter(Boolean);
+  const list = missing.length > 1 ? `${missing.slice(0, -1).join(', ')} and ${missing.at(-1)}` : missing[0];
+  const message = kept ? 'Change anything that doesn’t match the label. Foods you already logged stay as they are.'
+    : about?.problem === 'gaps' ? `Open Food Facts has this food, but not its ${list}. Fill ${missing.length > 1 ? 'those' : 'that'} in from the label.` : PROBLEMS[about?.problem] ?? 'Type in the numbers from the label and the app will remember them.';
+  const save = guard(async (event) => {
+    event.preventDefault();
+    clearErrors(form);
+    const name = form.elements.name.value.trim();
+    if (!name) return showError(form, 'name', 'Enter a name for this food.');
+    const size = readNumber(form.elements.amount.value);
+    const kind = form.elements.unit.value;
+    if (Number.isNaN(size) || size === 0 || size > 10000) return showError(form, 'amount', 'Enter the serving size as a number, like 30. Leave it empty if the label gives none.');
+    const typed = readNumbers(form, NUMBERS);
+    if (!typed) return;
+    if (typed.calories == null) return showError(form, 'calories', 'Enter the calories. Use 0 if there are none.');
+    // Boxes that were not touched keep the exact number behind them, which can have more decimals than the box shows.
+    for (const k of NUMBERS) if (form.elements[k].value === shown(numbers[k])) typed[k] = numbers[k] ?? null;
+    const now = Date.now();
+    const same = kept && NUMBERS.every((k) => typed[k] === (numbers[k] ?? null)) && size === (amount || null) && kind === unit;
+    const made = same ? { ...kept, name } : fromLabel(food, { id: code, name, amount: size, unit: kind, numbers: typed });
+    await db.putScanned({ ...made, createdAt: kept?.createdAt ?? now, updatedAt: now });
+    unsure = null;
+    dirty = false;
+    location.replace(`#food/barcode-${code}/${where}`);
+  }, 'Not saved. Your phone may be out of storage. Free some space and try again.');
+  const retry = h('button', { class: 'btn', type: 'button', onclick: guard(async () => {
+    retry.disabled = true;
+    try { await findBarcode(code, where); } finally { retry.disabled = false; }
+  }, 'That didn’t work. Try again.') }, 'Look it up again');
+  const form = h('form', { novalidate: true, onsubmit: save },
+    field('Food', 'name', food?.name, null, { maxlength: 120, autocapitalize: 'sentences' }),
+    h('div', { class: 'two' }, numberField('Serving size', 'amount', shown(amount)),
+      h('label', {}, h('span', {}, 'Measured in'), h('select', { name: 'unit' }, [['g', 'grams (g)'], ['ml', 'millilitres (ml)']].map(([v, label]) => h('option', { value: v, selected: v === unit }, label))))),
+    h('p', { class: 'soft' }, 'The numbers below are for this amount. Use the Calories line on the label, not kJ.'),
+    numberField('Calories', 'calories', shown(numbers.calories)),
+    h('div', { class: 'three' }, MACROS.map(([key, label]) => numberField(label, key, shown(numbers[key]), '(g)'))),
+    h('button', { class: 'btn main', type: 'submit' }, 'Save and choose amount'));
+  return [
+    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Label Numbers'), h('p', { class: 'soft' }, `Barcode ${code}`)),
+    h('p', { class: 'note' }, message), food?.notes?.map((n) => h('p', { class: 'note' }, n)),
+    ['offline', 'busy'].includes(about?.problem) && h('div', { style: 'margin-bottom:1rem' }, retry), form].flat();
+}
+const shown = (n) => (n == null || n === '' ? '' : String(Math.round(n * 10) / 10));
 
 /* ---------- Build an order: pieces shared by Subway and the other restaurants ---------- */
 
@@ -427,8 +573,14 @@ const pickRow = ({ key, name }, on, detail, choose) => h('li', { class: on ? 'on
 
 function groupBox(opened, group, label, chosen, rows) {
   const box = h('details', { open: opened.has(group) },
-    h('summary', {}, h('span', {}, h('b', {}, label), h('span', { class: 'detail' }, chosen))), h('ul', {}, rows));
-  box.addEventListener('toggle', () => { if (box.open) opened.add(group); else opened.delete(group); });
+    h('summary', { onclick: (event) => {
+      event.preventDefault();
+      const at = box.getBoundingClientRect().top;
+      for (const other of box.parentElement.children) other.open = other === box && !box.open; // one section open at a time
+      opened.clear();
+      if (box.open) opened.add(group);
+      window.scrollBy(0, box.getBoundingClientRect().top - at); // the heading stays under the finger when a section above it closes
+    } }, h('span', {}, h('b', {}, label), h('span', { class: 'detail' }, chosen))), h('ul', {}, rows));
   return box;
 }
 
@@ -888,7 +1040,7 @@ async function settingsScreen() {
     h('section', {}, h('h2', {}, 'Daily targets'), h('p', { class: 'soft' }, 'Enter the grams you’re aiming for each day.'), form),
     h('section', {}, h('h2', {}, 'Colours'), h('p', { class: 'soft' }, 'Tap one to change the whole app. Light or dark follows your phone.'), colours),
     h('section', {}, h('h2', {}, 'Backup'),
-      h('p', {}, 'Your food and saved meals are only on this phone. Export a backup now and then, and keep the file somewhere safe.'),
+      h('p', {}, 'Your food, saved meals and scanned foods are only on this phone. Export a backup now and then, and keep the file somewhere safe.'),
       h('p', { class: 'soft' }, lastBackup ? `Last export: ${longDay(dayKey(new Date(lastBackup)))}` : 'You have not exported a backup yet.'),
       h('div', { class: 'btns' },
         h('button', { class: 'btn', type: 'button', onclick: guard(exportBackup, 'Export failed. Try again.') }, 'Export Backup'),
@@ -897,6 +1049,7 @@ async function settingsScreen() {
       h('p', { class: 'soft', style: 'margin-top:1rem' }, 'Importing adds to what is here and never removes food. If both have the same item, the newest one is kept. Foods you deleted after making the backup will come back.')),
     h('section', {}, h('h2', {}, 'About'),
       h('p', { class: 'soft' }, version ? `Version ${version}. Works offline and updates itself when you’re online.` : 'Open the app once while online so it can work offline.'),
+      h('p', { class: 'soft' }, 'Scanned foods: ', h('a', { href: 'https://world.openfoodfacts.org', rel: 'noreferrer' }, 'Open Food Facts'), ', a free food database made by volunteers, used under the ', h('a', { href: 'https://opendatacommons.org/licenses/odbl/1-0/', rel: 'noreferrer' }, 'Open Database License'), '. Its numbers can have mistakes, so check the label. When you scan, only the barcode number is sent to them, never your food log or the camera picture.'),
       h('p', { class: 'soft' }, 'Everyday foods: Canadian Nutrient File, Health Canada, 2026, with the names reworded to be easier to read. This is not an official version and Health Canada does not endorse this app. The numbers are for reference, not medical advice.'),
       h('p', { class: 'soft' }, 'Subway items: Subway Canada nutrition PDF, October 2026. This app is not connected to Subway. Recipes can vary by restaurant.'),
       h('p', { class: 'soft' }, `${[...shops.map((s) => s.source), ...menus].join('. ')}. This app is not connected to them either.`)),
@@ -906,8 +1059,8 @@ async function settingsScreen() {
 const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 
 async function exportBackup() {
-  const [entries, meals, targets] = await Promise.all([db.allEntries(), db.allMeals(), db.getSetting('targets')]);
-  const data = { app: APP, format: 2, exportedAt: new Date().toISOString(), targets: targets ?? null, entries, meals };
+  const [entries, meals, scanned, targets] = await Promise.all([db.allEntries(), db.allMeals(), db.allScanned(), db.getSetting('targets')]);
+  const data = { app: APP, format: 3, exportedAt: new Date().toISOString(), targets: targets ?? null, entries, meals, scanned };
   const file = new File([JSON.stringify(data, null, 2)], `calorie-backup-${dayKey()}.json`, { type: 'application/json' });
   let shared = false;
   // iPhone Home Screen apps save files most reliably from the share sheet ("Save to Files").
@@ -952,6 +1105,19 @@ function cleanMeal(m) {
   if (!name || !items || typeof m.id !== 'string' || !/^[\w-]{1,64}$/.test(m.id)) return null;
   return { id: m.id, name, price: cleanNumber(m.price), items, createdAt: cleanTime(m.createdAt), updatedAt: cleanTime(m.updatedAt) };
 }
+function cleanScanned(f) {
+  const name = cleanText(f?.name, 120);
+  if (!name || typeof f.id !== 'string' || !/^\d{8,14}$/.test(f.id)) return null;
+  const numbers = (n) => (n && typeof n === 'object' && cleanNumber(n.calories) != null ? Object.fromEntries(NUMBERS.map((k) => [k, cleanNumber(n[k])])) : null);
+  const label = cleanText(f.size?.label, 100);
+  const food = {
+    id: f.id, name, unit: f.unit === 'ml' ? 'ml' : 'g', per100: numbers(f.per100), serving: numbers(f.serving),
+    size: label ? { label, amount: cleanNumber(f.size.amount) || null } : null, pack: cleanNumber(f.pack) || null,
+    source: cleanText(f.source, 300) ?? `Typed in by you from the label (barcode ${f.id})`,
+    notes: (Array.isArray(f.notes) ? f.notes : []).map((n) => cleanText(n, 300)).filter(Boolean).slice(0, 5), createdAt: cleanTime(f.createdAt), updatedAt: cleanTime(f.updatedAt),
+  };
+  return scannedPortions(food).length ? food : null;
+}
 const BUILD_KEY = /^[^|]{1,60}\|[^|]{1,80}$/;
 function cleanBuild(b) {
   if (!b || !b.parts || typeof b.parts !== 'object') return undefined;
@@ -979,16 +1145,18 @@ async function importBackup(file) {
   if (data?.app !== APP || !Array.isArray(data.entries)) {
     return toast('That isn’t a Calorie Tracker backup. Nothing was changed.');
   }
-  if (data.format !== 1 && data.format !== 2) return toast('That backup is from a newer version. Go online, reopen the app, then try again.');
+  if (![1, 2, 3].includes(data.format)) return toast('That backup is from a newer version. Go online, reopen the app, then try again.');
   const entries = data.entries.map(cleanEntry).filter(Boolean);
   const givenMeals = Array.isArray(data.meals) ? data.meals : []; // backups from version 1 have none
   const meals = givenMeals.map(cleanMeal).filter(Boolean);
+  const givenScanned = Array.isArray(data.scanned) ? data.scanned : []; // new in format 3
+  const scanned = givenScanned.map(cleanScanned).filter(Boolean);
   const t = data.targets;
   const targets = t && typeof t === 'object'
     ? { ...Object.fromEntries(['calories', 'protein', 'carbs', 'fat'].map((k) => [k, cleanNumber(t[k])])), updatedAt: cleanTime(t.updatedAt) }
     : null;
-  const { added, updated } = await db.mergeBackup(entries, meals, targets);
-  const skipped = data.entries.length - entries.length + givenMeals.length - meals.length;
+  const { added, updated } = await db.mergeBackup(entries, meals, scanned, targets);
+  const skipped = data.entries.length - entries.length + givenMeals.length - meals.length + givenScanned.length - scanned.length;
   dirty = false;
   await refresh();
   toast(`Import done: ${added} added, ${updated} updated${skipped ? `, ${skipped} unreadable and skipped` : ''}.`);
@@ -1014,6 +1182,7 @@ const whereTo = (arg) => (arg === 'meal' || isDay(arg) ? arg : dayKey());
 
 async function draw() {
   const turn = ++drawing;
+  stopCamera();
   const [route, arg, arg2] = location.hash.slice(1).split('/');
   let tab = route;
   let page;
@@ -1022,6 +1191,8 @@ async function draw() {
     if (route === 'add' || route === 'foods') { tab = arg === 'meal' ? 'meals' : 'add'; page = await foodScreen(null, whereTo(arg)); up = arg === 'meal' ? '#meal' : whereTo(arg) !== dayKey() ? `#day/${arg}` : null; } // foods: an address from older versions
     else if (route === 'history') page = await historyScreen();
     else if (route === 'food') { tab = arg2 === 'meal' ? 'meals' : 'add'; page = await foodDetailScreen(arg, whereTo(arg2)); up = addPage(whereTo(arg2)); }
+    else if (route === 'scan') { tab = arg === 'meal' ? 'meals' : 'add'; page = scanScreen(whereTo(arg)); up = addPage(whereTo(arg)); }
+    else if (route === 'label' && tidyCode(arg) === arg) { tab = arg2 === 'meal' ? 'meals' : 'add'; page = await labelScreen(arg, whereTo(arg2)); up = previous.startsWith(`#food/barcode-${arg}/`) ? previous : addPage(whereTo(arg2)); }
     else if (route === 'build') { tab = arg === 'item' || arg2 === 'meal' ? 'meals' : 'add'; page = await buildScreen(arg, arg2);
       up = arg === 'edit' ? `#edit/${arg2}` : arg === 'item' ? '#meal' : arg === 'new' || isShop(arg) ? (arg2 === 'meal' ? '#restaurants' : addPage(whereTo(arg2))) : `#food/${arg}/${whereTo(arg2)}`; }
     else if (route === 'restaurants') { tab = 'meals'; page = await restaurantsScreen(); up = '#meal'; }
@@ -1052,10 +1223,8 @@ const refresh = draw;
 
 const addPage = (where) => (where === dayKey() ? '#add' : `#add/${where}`);
 let previous = ''; // the screen before this one
-function goBack(up, sure = false) {
-  const route = location.hash.slice(1).split('/')[0];
-  const typed = route === 'edit' || route === 'build' || (route === 'add' && $screen.querySelector('[name=calories]')?.value);
-  if (dirty && typed && !sure) return toast('This isn’t saved yet.', { label: 'Leave anyway', leaving: true, run: () => goBack(up, true) });
+// Goes back at once, without asking, even if something typed isn't saved. The owner asked for that.
+function goBack(up) {
   dirty = false;
   // Step back when that is where the arrow points, so the phone's own back swipe stays in order.
   if (previous === up) history.back(); else location.hash = up;
@@ -1064,10 +1233,9 @@ function goBack(up, sure = false) {
 window.addEventListener('hashchange', async (event) => {
   dirty = false;
   previous = new URL(event.oldURL).hash;
-  if (leaving) $toast.hidden = true;
-  if (!/^#(meal$|add\/meal|food\/|build\/|restaurants)/.test(location.hash)) unfinished();
+  if (!/^#(meal$|add\/meal|food\/|build\/|restaurants|scan\/meal|label\/\d+\/meal)/.test(location.hash)) unfinished();
   if (event.oldURL.includes('#add')) look.scroll = lastScroll;
-  const returning = location.hash.startsWith('#add') && /#(food|build)\//.test(event.oldURL);
+  const returning = location.hash.startsWith('#add') && /#(food|build|scan|label)\//.test(event.oldURL);
   look.keep = returning;
   if (applyUpdate()) return;
   await draw();
@@ -1105,7 +1273,8 @@ if ('serviceWorker' in navigator) {
 const checkForUpdate = () => registration?.update().catch(() => {}); // offline is fine; tries again next time
 
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState !== 'visible') return;
+  if (document.visibilityState !== 'visible') return stopCamera(); // never left on in the background
+  if (location.hash.startsWith('#scan') && !dirty) refresh();
   if (shownDay !== dayKey() && !dirty) refresh(); // opened again on a new day
   checkForUpdate();
 });
