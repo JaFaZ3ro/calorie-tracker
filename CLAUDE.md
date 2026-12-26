@@ -44,8 +44,9 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 ## Look and feel
 - The owner asked for light, streamlined and clear, after finding the first design big and blocky. Main buttons are 48px high, everything tappable at least 44px. Text is 16px, small text 14px, tab names 12px. Boxes you type in stay at 16px or more, or iPhones zoom in.
 - **Never cut words off.** Long names wrap; no `text-overflow`. The tests look for this on a small phone.
-- The signature is the coloured top (`.head`) on every screen: on Today it holds what is left and three meters, on Add Food the search box. Everything under it stays plain: thin lines, no cards.
+- The signature is the coloured top (`.head`) on every screen: on Today it holds what is left, a bar for the day's calories and three thinner meters, on Add Food the search box. Everything under it stays plain: thin lines, no cards.
 - Each colour choice is two colours at the top of `css/styles.css` (`-top` for the top, `-pop` for main buttons and meters); the rest is mixed from them, for light and dark. Names are in `THEMES` in `js/app.js`. The tests check that text is readable in all of them. Not blue with yellow: the owner said it looks like IKEA.
+- The same calorie bar (`dayBar`) is on every day in History. It fills at the target; anything over is split off in another colour.
 - The total and the main button of an order stay at the bottom of the screen (`.dock`).
 - Plain sentence-case wording. The font is Schibsted Grotesk, stored in `fonts/`.
 

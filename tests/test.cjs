@@ -121,6 +121,9 @@ async function logging(t) {
     await addFood({ name: 'Apple', calories: 95 });
     await h1('Today'); await has('985');
     await has('1,015 of 2,000 eaten'); await has('26.5'); await has('/ 80 g');
+    const filled = async (at, what) => { const all = await at.boundingBox(); return Math.round((await at.locator(what).boundingBox()).width / all.width * 100); };
+    t.filled = filled; await page.waitForTimeout(400); assert.equal(await filled(page.locator('.head .daybar'), '.eaten'), 51); // 1,015 of 2,000
+    assert.equal(await page.locator('.head .over').count(), 0);
     await page.waitForTimeout(500); await noSideways(); await shot('3-today');
   });
 
@@ -162,9 +165,11 @@ async function logging(t) {
     await addFood({ name: 'Pizza', calories: 1400, protein: 50, carbs: 160, fat: 55, date: day(1) });
     await h1('Yesterday');
     await addFood({ name: 'Ice cream', calories: 900, carbs: 90, fat: 40, date: day(1) });
-    await has('300'); await has('calories over'); await shot('7-over');
+    await has('300'); await has('calories over'); await page.waitForTimeout(400); assert(Math.abs(await t.filled(page.locator('.head .daybar'), '.over') - 13) <= 1); await shot('7-over');
     await addFood({ name: 'Pasta', calories: 1650, protein: 60, carbs: 210, fat: 45, date: day(40) });
-    await tab('History'); await h1('History'); await has('Yesterday'); await has('2,300');
+    await tab('History'); await h1('History'); await has('Yesterday'); await has('2,300'); await has('Each bar fills up at 2,000 calories');
+    const days = page.locator('.days .daybar'); assert.equal(await days.count(), 3); assert.equal(await days.locator('.over').count(), 1);
+    assert.equal(await t.filled(days.nth(0), '.eaten'), 46); assert(Math.abs(await t.filled(days.nth(2), '.eaten') - 82.5) <= 1); // 920 and 1,650 of 2,000
     await noSideways(); await t.noCuts('History'); await shot('8-history');
     await page.locator('.days').getByText('Yesterday').click(); await has('Pizza');
     await page.getByText('Add food to this day').click(); await h1('Add Food');

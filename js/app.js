@@ -99,7 +99,14 @@ const guard = (fn, message) => async (...args) => {
 
 let justAdded = null;
 
-// What is left today and the three meters, inside the coloured top.
+// How much of the day's calories have been eaten. Past the target, the bar is full and the part over is split off in another colour.
+const dayBar = (eaten, goal) => {
+  const most = Math.max(eaten, goal) || 1;
+  const part = (name, n) => n > 0 && h('i', { class: name, style: `width:${n / most * 100}%` });
+  return h('div', { class: 'bar daybar', 'aria-hidden': 'true' }, part('eaten', Math.min(eaten, goal)), part('over', eaten - goal)); // the numbers beside it say the same
+};
+
+// What is left today and the meters, inside the coloured top.
 function summary(total, targets) {
   const goal = targets?.calories;
   const left = goal ? Math.round(goal) - Math.round(total.calories) : null;
@@ -108,6 +115,7 @@ function summary(total, targets) {
       h('div', {}, h('p', { class: 'big' }, whole(goal ? Math.abs(left) : total.calories)),
         h('p', { class: 'bigword' }, !goal ? 'calories' : left < 0 ? 'calories over' : 'calories left')),
       goal && h('p', { class: 'soft' }, `${whole(total.calories)} of ${whole(goal)} eaten`)),
+    goal > 0 && dayBar(total.calories, goal),
     h('div', { class: 'macros' }, MACROS.map(([key, label]) => {
       const t = targets?.[key];
       return h('div', {}, label, h('div', {}, h('b', {}, grams(total[key])), h('span', {}, t ? ` / ${grams(t)} g` : ' g')),
@@ -799,9 +807,9 @@ async function historyScreen() {
   const days = new Map();
   for (const e of entries) days.set(e.date, [...(days.get(e.date) ?? []), e]);
   const sorted = [...days].sort(([a], [b]) => (a < b ? 1 : -1)).map(([date, list]) => ({ date, list, total: totalsOf(list) }));
-  const scale = Math.max(targets?.calories ?? 0, ...sorted.map((d) => d.total.calories)) || 1;
+  const goal = targets?.calories || Math.max(0, ...sorted.map((d) => d.total.calories)); // with no target, bars compare with the biggest day
   const page = [h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'History'),
-    sorted.length > 0 && h('p', { class: 'soft' }, 'Tap a day to see or change its foods.'))];
+    sorted.length > 0 && h('p', { class: 'soft' }, `${targets?.calories ? `Each bar fills up at ${whole(goal)} calories. ` : ''}Tap a day to see its foods.`))];
   if (!sorted.length) {
     page.push(h('p', { class: 'empty soft' }, 'No days yet. Each day you log food will show up here.'), h('a', { class: 'btn main', href: '#add' }, 'Add food'));
   }
@@ -818,7 +826,7 @@ async function historyScreen() {
       h('span', {}, h('span', { class: 'name' }, dayName(date)),
         h('div', { class: 'detail' }, MACROS.map(([k, label]) => `${label} ${whole(total[k])}`).join(', '))),
       h('span', { class: 'cal' }, whole(total.calories), h('small', {}, 'calories')),
-      h('div', { class: 'bar' }, h('i', { style: `width:${total.calories / scale * 100}%` })))));
+      dayBar(total.calories, goal))));
   }
   return page;
 }

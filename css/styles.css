@@ -98,8 +98,13 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round
 .macros span { white-space: nowrap; }
 .bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin-top: .375rem; }
 .bar i { display: block; height: 100%; background: var(--link); border-radius: inherit; }
+/* The day's calories: thicker than the three meters */
+.daybar { display: flex; gap: 3px; height: .5rem; border-radius: .25rem; }
+.daybar .over { background: color-mix(in srgb, var(--pop) 65%, var(--link)); }
+.head .daybar { height: .75rem; border-radius: .375rem; margin-top: .625rem; }
 .head .bar { background: rgb(255 255 255 / .24); }
 .head .bar i { background: var(--pop); }
+.head .daybar .over { background: var(--on-top); }
 
 /* Search box, in the coloured top */
 .search { position: relative; flex: 0 0 100%; margin-top: .75rem; }
