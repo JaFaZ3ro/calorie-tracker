@@ -22,6 +22,7 @@ Used at a table, a counter or a restaurant, in daylight and at night, with or wi
 - Five tabs: Today, Add Food, Saved Meals, History, Settings.
 - Plain HTML, CSS and JavaScript, no build step, hosted on GitHub Pages, works offline.
 - Food names from the sources are long, and must be readable in full.
+- The colour of the app can be changed in Settings.
 - Prices are not tracked (the owner had them removed).
 - `CLAUDE.md` holds the working rules.
 

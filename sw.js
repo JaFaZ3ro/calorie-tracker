@@ -13,7 +13,7 @@ const FILES = [
   'data/restaurants.json',
   'data/menus.json',
   'manifest.webmanifest',
-  'fonts/atkinson-next.woff2',
+  'fonts/schibsted-grotesk.woff2',
   'icons/icon-192.png',
   'icons/icon-512.png',
   'icons/icon-maskable-512.png',

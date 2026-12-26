@@ -4,10 +4,12 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 
 ## What it does
 - Five tabs: Today, Add Food, Saved Meals, History, Settings. The Food box in Add Food searches a built-in food list as you type, offline; there is no separate search page. The same screen adds foods to a saved meal (`#add/meal`).
-- Tracks calories, protein, carbs, fat and an optional price. The owner types daily targets for protein, carbs and fat; the calorie target is worked out from them (4, 4 and 9 per gram). A target saved before this stays until they save a new one.
+- Tracks calories, protein, carbs and fat. The owner had prices removed: never show or ask for one, but keep any already saved, and in backups. The owner types daily targets for protein, carbs and fat; the calorie target is worked out from them (4, 4 and 9 per gram). A target saved before this stays until they save a new one.
 - Foods can be added, edited and deleted. Export Backup and Import Backup are in Settings.
-- Saved Meals hold a regular order with its price and log it in one tap. Their filter means all of: over 50 g carbs, over 30 g protein, under 20 g fat, under $15. Exactly 50, 30, 20 or $15 does not count, and a meal with a missing number is listed as "can't check", never guessed.
+- Saved Meals hold a regular order and log it in one tap. Their filter means all of: over 50 g carbs, over 30 g protein, under 20 g fat. Exactly 50, 30 or 20 does not count, and a meal with a missing number is listed as "can't check", never guessed.
 - Add Food and Saved Meals have "Create a meal". In there: "Build from a restaurant" (`#restaurants`) or "Add a food", then add it to the day or save it for next time.
+- In Add Food, search comes first; the boxes for typing numbers are tucked behind "Enter the numbers yourself".
+- Settings has six colour choices, kept on the phone (setting `theme`), not in backups.
 - Every screen above the five main ones has a back arrow at the top left (`up` in `draw()`). It warns before losing typed changes.
 - No accounts, no server, no tracking, nothing sent anywhere.
 
@@ -40,13 +42,16 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - Logged food and saved meals keep their own copy of the numbers, so a new list never changes the past.
 
 ## Look and feel
-- Big buttons (at least 44px, main ones 60px), text at least 16px, plain sentence-case wording.
-- The signature is the stack: each food is a coloured slab rising to the target, matched by colour in the list below it. Keep everything else quiet.
-- Colours are variables at the top of `css/styles.css`, for light and dark. The font is Atkinson Hyperlegible Next, stored in `fonts/`.
+- The owner asked for light, streamlined and clear, after finding the first design big and blocky. Main buttons are 48px high, everything tappable at least 44px. Text is 16px, small text 14px, tab names 12px. Boxes you type in stay at 16px or more, or iPhones zoom in.
+- **Never cut words off.** Long names wrap; no `text-overflow`. The tests look for this on a small phone.
+- The signature is the coloured top (`.head`) on every screen: on Today it holds what is left and three meters, on Add Food the search box. Everything under it stays plain: thin lines, no cards.
+- Each colour choice is two colours at the top of `css/styles.css` (`-top` for the top, `-pop` for main buttons and meters); the rest is mixed from them, for light and dark. Names are in `THEMES` in `js/app.js`. The tests check that text is readable in all of them. Not blue with yellow: the owner said it looks like IKEA.
+- The total and the main button of an order stay at the bottom of the screen (`.dock`).
+- Plain sentence-case wording. The font is Schibsted Grotesk, stored in `fonts/`.
 
 ## Testing
 - Run `node tests/test.cjs` before every commit (needs Playwright with Chromium). Add a folder name to save screenshots: `node tests/test.cjs /tmp/shots`. Look at them after visual changes.
-- It runs at phone size under `/calorie-tracker/` and covers offline use, updates, backups, the food list, the Subway builder, the other restaurants, Domino's and JJ Bean, the back arrow, saved meals, and updating from version 1 with food already logged. Keep its parts independent so they run side by side.
+- It runs at phone size under `/calorie-tracker/` and covers offline use, updates, backups, the food list, the Subway builder, the other restaurants, Domino's and JJ Bean, the back arrow, saved meals, the colours, words being cut off, and updating from version 1 with food already logged. Keep its parts independent so they run side by side.
 - It uses Chromium only. iPhone behaviour (share sheet for export, Home Screen install) has to be checked on a real phone.
 
 ## Files
