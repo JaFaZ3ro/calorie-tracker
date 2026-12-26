@@ -153,8 +153,11 @@ const field = (label, name, value, hint, extra = {}) => h('label', {}, h('span',
 const numberField = (label, name, value, hint) => field(label, name, value, hint, { inputmode: 'decimal' });
 
 function clearErrors(form) {
-  form.querySelectorAll('.error').forEach((el) => el.remove());
-  form.querySelectorAll('[aria-invalid]').forEach((el) => el.removeAttribute('aria-invalid'));
+  // The search box belongs to the form but sits above it, in the coloured top.
+  for (const part of [form, ...document.querySelectorAll('.search')]) {
+    part.querySelectorAll('.error').forEach((el) => el.remove());
+    part.querySelectorAll('[aria-invalid]').forEach((el) => el.removeAttribute('aria-invalid'));
+  }
 }
 function showError(form, name, message) {
   const input = form.elements[name];
@@ -257,6 +260,21 @@ async function foodScreen(entry, where) {
     dirty = true;
     showResults();
   };
+  // The X in the search box. Numbers that came from a food eaten before go with its name; numbers typed by hand stay.
+  const clear = () => {
+    if (from) {
+      for (const key of NUMBERS) if (form.elements[key]) form.elements[key].value = '';
+      from = undefined;
+      manual.open = false;
+    }
+    Object.assign(look, { text: '', shown: PAGE });
+    picked = false;
+    clearErrors(form);
+    form.elements.name.value = '';
+    dirty = NUMBERS.some((key) => form.elements[key]?.value);
+    showResults();
+    form.elements.name.focus();
+  };
   function showResults() {
     if (picked) return results.replaceChildren();
     const typed = look.text.trim();
@@ -283,11 +301,11 @@ async function foodScreen(entry, where) {
   }
 
   // The search box sits in the coloured top, but belongs to the form below it (form: 'food').
-  const search = !entry && h('label', { class: 'search' }, h('span', { class: 'sr' }, 'Food'), icon('M16 16l4.5 4.5M17.5 11a6.5 6.5 0 1 1-13 0a6.5 6.5 0 0 1 13 0'), h('input', {
+  const search = !entry && h('div', { class: 'search' }, h('label', {}, h('span', { class: 'sr' }, 'Food'), icon('M16 16l4.5 4.5M17.5 11a6.5 6.5 0 1 1-13 0a6.5 6.5 0 0 1 13 0'), h('input', {
     name: 'name', form: 'food', value: look.text, type: 'text', autocomplete: 'off', maxlength: 120, autocapitalize: 'sentences', enterkeyhint: 'search', placeholder: 'Search, like banana',
     oninput: (e) => { look.text = e.target.value; look.shown = PAGE; picked = false; showResults(); },
     onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } }, // puts the keyboard away to show the foods
-  }));
+  })), h('button', { class: 'clear', type: 'button', 'aria-label': 'Clear search', onclick: clear }, icon('M7 7l10 10M17 7L7 17'))); // only shown when there is something to clear
   const boxes = [
     !entry && h('p', { class: 'soft' }, 'The name is what you type in the box at the top.'),
     numberField('Calories', 'calories', entry?.calories),
@@ -346,7 +364,8 @@ async function foodDetailScreen(id, where) {
   if (!food) return foodScreen(null, where);
   const portions = portionsOf(food);
   const wantsFootlong = /foot/i.test(look.text) && portions.findIndex((p) => p.label.startsWith('Footlong'));
-  const start = wantsFootlong > 0 ? wantsFootlong : Math.max(0, portions.findIndex((p) => /\bmedium\b/.test(p.label)));
+  const start = wantsFootlong > 0 ? wantsFootlong : Math.max(0, portions.findIndex((p) => p.first)); // the usual amount: see tools/food_portions.py
+  const usualCount = (p) => p.first ?? (p.grams ? 100 : 1);
   const select = h('select', { name: 'portion' }, portions.map((p, i) => h('option', { value: i, selected: i === start }, p.label)));
   const countLabel = h('span', {});
   const full = h('small', {}); // a long portion doesn't fit in the box, so it is also written out below it
@@ -390,10 +409,10 @@ async function foodDetailScreen(id, where) {
   const form = h('form', { novalidate: true, onsubmit: save },
     h('label', {}, h('span', {}, 'Portion'), select, full),
     h('div', { class: 'result', 'aria-live': 'polite' }, h('div', { class: 'two' },
-      h('label', {}, countLabel, h('input', { name: 'count', type: 'text', inputmode: 'decimal', autocomplete: 'off', value: portions[start].grams ? 100 : 1, oninput: () => { clearErrors(form); show(); } })),
+      h('label', {}, countLabel, h('input', { name: 'count', type: 'text', inputmode: 'decimal', autocomplete: 'off', value: usualCount(portions[start]), oninput: () => { clearErrors(form); show(); } })),
       h('div', {}, calories, h('p', { class: 'bigword' }, 'calories'))), trio),
     h('button', { class: 'btn main', type: 'submit' }, where === 'meal' ? 'Add to meal' : where === dayKey() ? 'Add food' : `Add to ${dayName(where)}`));
-  select.addEventListener('change', () => { form.elements.count.value = chosen().grams ? 100 : 1; relabel(); show(); });
+  select.addEventListener('change', () => { form.elements.count.value = usualCount(chosen()); relabel(); show(); });
   relabel();
   show();
   const canBuild = sizeOfMenu(food);

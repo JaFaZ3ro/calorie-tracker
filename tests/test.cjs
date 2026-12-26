@@ -282,6 +282,41 @@ async function foodList(t) {
     await page.locator('[name=count]').fill('250'); assert.equal(await page.locator('.error').count(), 0); await noSideways(); await t.noCuts('Portion'); await shot('12-food'); await addButton.click();
     await h1('Today'); await has('250 g');
   });
+  await check('opens each food on a sensible amount: ml, one piece or grams', async () => {
+    const { foods, measures } = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/foods.json'), 'utf8')).cnf;
+    const now = () => page.evaluate(() => [document.querySelector('select option:checked').textContent, document.querySelector('[name=count]').value, document.querySelector('.result .big').textContent]);
+    const ML = 'Millilitres (type the amount)', G = 'Grams (type the weight)';
+    for (const [name, label, count] of [
+      ['2% milk', ML, '250'], ['Olive oil', ML, '15'], ['Water (municipal)', ML, '250'], ['Tomato ketchup', ML, '15'], ['Red wine', ML, '150'], ['Vodka', ML, '45'], ['Orange juice (frozen concentrate, not diluted)', ML, '60'],
+      ['Chicken breast (roasted, with skin)', G, '100'], ['Cheddar cheese (mild)', G, '30'], ['Black pepper', G, '2.3'], ['Butter (regular)', G, '10'], ['Greek yogurt (2% fat, plain)', G, '175'], ['Peanut butter (chunk type, fat, sugar and salt added)', G, '15'],
+      ['Banana (raw)', /^1 medium/, '1'], ['Egg (boiled, hard-cooked)', /^1 large egg/, '1'], ['Yeast donut (glazed)', /^1 doughnut/, '1'],
+    ]) {
+      const row = foods.find((f) => f[1] === name) ?? foods.find((f) => f[1].startsWith(`${name} (`)); assert(row, name);
+      await page.goto(`${url}#food/c${row[0]}/${new Date().toLocaleDateString('en-CA')}`); await h1(row[1]);
+      const [gotLabel, gotCount, calories] = await now(); const start = row[10];
+      if (label instanceof RegExp) assert.match(gotLabel, label, name); else assert.equal(gotLabel, label, name);
+      assert.equal(gotCount, count, name);
+      const weight = (i) => row[8][row[8].findIndex((m, j) => j === i * 2) + 1];
+      const grams = start[0] === 'g' ? start[1] : start[0] === 'ml' ? start[1] * weight(start[2]) / Number(measures[row[8][start[2] * 2]].match(/(\d+) ?ml/)[1]) : weight(start[0]);
+      assert.equal(calories.replace(',', ''), String(Math.round(row[4] * grams / 100)), name);
+    }
+    for (const f of foods) assert(f[10].length === 1 ? f[8][f[10][0] * 2 + 1] > 0 : f[10][1] > 0 && ['g', 'ml'].includes(f[10][0]), f[1]);
+    const milk = foods.find((f) => f[1] === '2% milk'); await page.goto(`${url}#food/c${milk[0]}/${new Date().toLocaleDateString('en-CA')}`); await h1('2% milk'); await has('How many ml'); await noSideways(); await t.noCuts('Millilitres'); await shot('12b-milk');
+    await page.locator('select').selectOption({ label: G }); await has('How many grams'); assert.equal((await now())[1], '100');
+    await page.locator('select').selectOption({ label: ML }); assert.equal((await now())[1], '250'); await addButton.click(); await h1('Today'); await has('250 ml');
+  });
+  await check('clears the search box with the X', async () => {
+    await tab('Add Food'); const x = page.getByRole('button', { name: 'Clear search' }); const box = page.locator('[name=name]');
+    assert.equal(await x.isVisible(), false); await search('milk'); await page.locator('.results li').first().waitFor(); await shot('12c-clear');
+    const size = await x.boundingBox(); assert(size.width >= 44 && size.height >= 44);
+    await x.click(); assert.equal(await box.inputValue(), ''); assert.equal(await page.locator('.results li').count(), 0); assert.equal(await x.isVisible(), false);
+    assert.equal(await box.evaluate((el) => el === document.activeElement), true); await has('Scan a barcode');
+    await page.locator('.past button').first().click(); assert.notEqual(await page.locator('[name=calories]').inputValue(), ''); // a food eaten before fills in its numbers
+    await x.click(); assert.equal(await page.locator('[name=calories]').inputValue(), ''); assert.equal(await box.inputValue(), ''); assert(await page.locator('.past button').count() > 0);
+    await t.byHand(); await page.locator('[name=calories]').fill('123'); await search('toast'); await x.click(); assert.equal(await page.locator('[name=calories]').inputValue(), '123'); // typed by hand: stays
+    await page.locator('[name=calories]').fill(''); await search('rice'); await page.locator('.results li').first().click(); await has('Published numbers per'); await page.goBack(); await h1('Add Food');
+    assert.equal(await box.inputValue(), 'rice'); await x.click(); assert.equal(await box.inputValue(), ''); await tab('Today');
+  });
   await check('searches inside Add Food as you type, and comes back to the same place', async () => {
     await tab('Add Food'); assert.equal(await page.locator('.results .list').count(), 0);
     for (const [typed, want] of [['apple', /^Apple \( ?raw/], ['milk', /^2% milk/], ['egg', /^Egg \(/], ['garbanzo', /^Chickpeas/], ['Cheese, cheddar', /cheddar cheese/i], ['yogourt', /^Yogurt/], ['bmt', /^Italian B.M.T/]]) {

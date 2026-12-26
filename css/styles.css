@@ -109,9 +109,13 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round
 
 /* Search box, in the coloured top */
 .search { position: relative; flex: 0 0 100%; margin-top: .75rem; }
-.search svg { position: absolute; left: .875rem; top: .8125rem; width: 1.25rem; height: 1.25rem; color: var(--soft); }
-.search input { padding-left: 2.75rem; border-color: transparent; }
-.search + .error { flex: 0 0 100%; margin-top: .5rem; color: var(--on-top); }
+.search label { margin: 0; }
+.search label svg { position: absolute; left: .875rem; top: .8125rem; width: 1.25rem; height: 1.25rem; color: var(--soft); }
+.search input { padding-left: 2.75rem; padding-right: 3rem; border-color: transparent; }
+.search .clear { position: absolute; right: 0; top: 0; width: 3rem; height: 3rem; min-height: 0; display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--soft); }
+.search .clear svg { width: 1.375rem; height: 1.375rem; }
+.search:has(input:placeholder-shown) .clear { display: none; }
+.search .error { margin-top: .5rem; color: var(--on-top); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* Buttons */
