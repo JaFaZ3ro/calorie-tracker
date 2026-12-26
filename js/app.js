@@ -115,12 +115,12 @@ function summary(total, targets) {
     h('div', { class: 'leftrow' },
       h('div', {}, h('p', { class: 'big' }, whole(goal ? Math.abs(left) : total.calories)),
         h('p', { class: 'bigword' }, !goal ? 'calories' : left < 0 ? 'calories over' : 'calories left')),
-      goal && h('p', { class: 'soft' }, `${whole(total.calories)} of ${whole(goal)} eaten`)),
+      goal > 0 && h('p', { class: 'soft' }, `${whole(total.calories)} of ${whole(goal)} eaten`)),
     goal > 0 && dayBar(total.calories, goal),
     h('div', { class: 'macros' }, MACROS.map(([key, label]) => {
       const t = targets?.[key];
       return h('div', {}, label, h('div', {}, h('b', {}, grams(total[key])), h('span', {}, t ? ` / ${grams(t)} g` : ' g')),
-        t && h('div', { class: 'bar' }, h('i', { style: `width:${Math.min(100, total[key] / t * 100)}%` })));
+        t > 0 && h('div', { class: 'bar' }, h('i', { style: `width:${Math.min(100, total[key] / t * 100)}%` })));
     })));
 }
 
@@ -136,6 +136,7 @@ async function dayScreen(date) {
     h('div', { class: 'head' }, h('h1', { tabindex: -1 }, dayName(date)), h('span', { class: 'soft' }, longDay(date)), summary(total, targets)),
     installNote(),
     !hasTargets && h('p', { class: 'note' }, 'Set your daily targets to see how much you have left. ', h('a', { href: '#settings' }, 'Set targets')),
+    hasTargets && !targets.calories && h('p', { class: 'note' }, 'Your calorie bar is missing because no calorie target is saved. Check your grams in Settings, then tap Save targets. ', h('a', { href: '#settings' }, 'Open Settings')),
     entries.length
       ? h('ul', { class: 'list' }, entries.map((e) => h('li', { class: e.id === justAdded ? 'new' : null }, h('a', { href: `#edit/${e.id}`, 'aria-label': `Edit ${e.name}, ${whole(e.calories)} calories` },
         h('span', {}, h('span', { class: 'name' }, e.name), detailLines(e)),
@@ -776,17 +777,25 @@ async function shopScreen(id, from) {
   }
   const chosenIn = (group) => partsOf(group).filter((p) => order.parts[p.key]);
   const fillIn = () => { for (const [group] of shop.groups) if (must(group) && partsOf(group).length && !chosenIn(group).length) order.parts[partsOf(group)[0].key] = 1; };
-  let setAside = {}; // what the size just left had and this one can't, brought back when it can
+  // What this size gives no number for, brought back in a size that does. An order from a menu item starts with that item's own, and keeps the list
+  // when saved, so an ingredient taken off on purpose stays off. One saved before the list was kept is taken to have them all.
+  let setAside = !start ? {} : old?.build?.aside ? Object.fromEntries(Object.entries(old.build.aside).filter(([k]) => shop.byKey.has(k)))
+    : Object.fromEntries(Object.entries(start.parts).filter(([k]) => !shop.byKey.get(k).sizes[order.size]));
   function setSize(size) {
     const before = sizeNow();
     order.size = size;
     setEaten(before);
-    const all = { ...setAside, ...order.parts };
+    // A sauce or cheese picked since wins over the one set aside. A tortilla may only have been filled in, so there the one set aside comes back.
+    const optional = (key) => pickOne.get(shop.byKey.get(key).group) === 'most';
+    const now = Object.entries(order.parts);
+    const all = [...now.filter(([k]) => optional(k)), ...Object.entries(setAside), ...now.filter(([k]) => !optional(k))];
     setAside = {};
     order.parts = {};
-    for (const [key, n] of Object.entries(all)) {
+    for (const [key, n] of all) {
       const part = shop.byKey.get(key);
-      if (part.sizes[size] && !(pickOne.get(part.group) && chosenIn(part.group).length)) order.parts[key] = n; else setAside[key] = n;
+      const taken = pickOne.get(part.group) && chosenIn(part.group).length > 0;
+      if (part.sizes[size] && !taken) order.parts[key] = n;
+      else if (!part.sizes[size] || !optional(key)) setAside[key] = n;
     }
     fillIn();
     const lost = Object.keys(setAside).map((k) => shop.byKey.get(k)).filter((p) => !must(p.group) && partsOf(p.group).length && !(pickOne.get(p.group) && sizeNow()[5] === 1) && !(pickOne.get(p.group) && chosenIn(p.group).length)
@@ -798,7 +807,7 @@ async function shopScreen(id, from) {
   const opened = new Set();
   const sizes = h('div', { class: 'pick', role: 'group', 'aria-label': 'What you’re having' });
   const groups = h('div', { class: 'groups' });
-  const amount = h('div', { class: 'eaten' });
+  const amount = h('div', { class: 'slices' });
   const sum = h('div', { class: 'sum', 'aria-live': 'polite' });
   const choice = (label, on, choose) => h('button', { type: 'button', 'aria-pressed': String(on), onclick: choose }, label);
   function row(part) {
@@ -850,7 +859,7 @@ async function shopScreen(id, from) {
   fillIn();
   const form = orderForm({
     ...from,
-    made: () => ({ ...describeOrder(order, shop), build: structuredClone(order) }),
+    made: () => ({ ...describeOrder(order, shop), build: structuredClone({ ...order, ...(start && { aside: setAside }) }) }),
     anything: () => Object.keys(order.parts).some((k) => !must(shop.byKey.get(k).group)),
   }, shop.sizes[0][3] ? h('div', {}, sizes, amount) : sizes, h('div', {}, groups, rough), sum);
   show();
@@ -1100,6 +1109,12 @@ async function settingsScreen() {
     if (!numbers) return;
     const blank = GRAMS.filter((k) => numbers[k] == null);
     if (blank.length && blank.length < 3) return showError(form, blank[0], `Enter ${blank[0]} too, so your calories can be worked out. Use 0 for none.`);
+    // A calorie target from before the grams were asked for stays until a new one is saved.
+    if (blank.length === 3 && targets?.calories && GRAMS.every((k) => targets[k] == null)) {
+      dirty = false;
+      toast(`Nothing to save yet. Your target stays at ${whole(targets.calories)}.`);
+      return applyUpdate();
+    }
     await db.putSetting('targets', { calories: caloriesFrom(numbers), ...numbers, updatedAt: Date.now() });
     dirty = false;
     toast(blank.length ? 'Targets cleared' : 'Targets saved');
@@ -1117,6 +1132,7 @@ async function settingsScreen() {
     worked.replaceChildren(...[
       h('b', {}, calories == null ? '– calories a day' : `${whole(calories)} calories a day`),
       h('p', { class: 'soft' }, calories == null ? 'Fill in all three and your calories are worked out for you.' : 'Worked out for you: 4 for each gram of protein or carbs, 9 for each gram of fat.'),
+      old == null && calories > 0 && h('p', {}, 'Not saved yet. Tap Save targets to use it.'),
       old != null && old !== calories && h('p', {}, `Your target stays at ${whole(old)} until you save.`),
     ].filter(Boolean));
   }
@@ -1231,9 +1247,11 @@ function cleanBuild(b) {
   if (!shop && b.menu !== null && !(typeof b.menu === 'string' && BUILD_KEY.test(b.menu))) return undefined;
   const start = shop && cleanText(b.menu, 80); // the menu item it started from
   const parts = Object.entries(b.parts);
-  if (parts.length > 60 || !parts.every(([k, n]) => BUILD_KEY.test(k) && LEVELS.includes(n))) return undefined;
+  const good = (list) => list.length <= 60 && list.every(([k, n]) => BUILD_KEY.test(k) && LEVELS.includes(n));
+  if (!good(parts)) return undefined;
+  const aside = start && b.aside && typeof b.aside === 'object' && Object.entries(b.aside); // ingredients the chosen size has no number for
   const eaten = shop && Number.isInteger(b.eaten) && b.eaten > 0 && b.eaten <= 20 && { eaten: b.eaten }; // slices of a pizza
-  return { ...(shop ? { shop: b.shop, size: b.size, ...eaten, ...(start && { menu: start }) } : { size: b.size, menu: b.menu }), parts: Object.fromEntries(parts) };
+  return { ...(shop ? { shop: b.shop, size: b.size, ...eaten, ...(start && { menu: start }), ...(aside && good(aside) && { aside: Object.fromEntries(aside) }) } : { size: b.size, menu: b.menu }), parts: Object.fromEntries(parts) };
 }
 const cleanTime = (n) => (Number.isFinite(n) && n > 0 ? Math.min(n, Date.now()) : 1);
 function cleanEntry(e) {
@@ -1346,7 +1364,7 @@ window.addEventListener('hashchange', async (event) => {
   previous = new URL(event.oldURL).hash;
   if (!/^#(meal$|add\/meal|food\/|build\/|start\/|restaurants|scan\/meal|label\/\d+\/meal)/.test(location.hash)) unfinished();
   if (event.oldURL.includes('#add')) look.scroll = lastScroll;
-  const returning = location.hash.startsWith('#add') && /#(food|build|scan|label)\//.test(event.oldURL);
+  const returning = location.hash.startsWith('#add') && /#(food|build|start|scan|label)\//.test(event.oldURL);
   look.keep = returning;
   if (applyUpdate()) return;
   await draw();

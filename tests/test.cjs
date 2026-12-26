@@ -111,9 +111,9 @@ async function logging(t) {
     await tab('Settings'); await h1('Settings');
     for (const [k, v] of Object.entries({ protein: 120, carbs: 200, fat: 80 })) { assert.match(await page.locator('.worked').innerText(), /^– calories/); await page.locator(`[name=${k}]`).fill(String(v)); }
     await has('2,000 calories a day'); assert.equal(await page.locator('[name=calories]').count(), 0); // 120 and 200 at 4, 80 at 9
-    await page.getByText('Save targets').click(); await toast('Targets saved');
+    await page.getByText('Save targets', { exact: true }).click(); await toast('Targets saved');
     await shot('2-settings'); await noSideways();
-    await page.locator('[name=fat]').fill(''); await page.getByText('Save targets').click(); await has('Enter fat too');
+    await page.locator('[name=fat]').fill(''); await page.getByText('Save targets', { exact: true }).click(); await has('Enter fat too');
     await has('Your target stays at 2,000 until you save');
   });
 
@@ -123,7 +123,8 @@ async function logging(t) {
     await addFood({ name: 'Apple', calories: 95 });
     await h1('Today'); await has('985');
     await has('1,015 of 2,000 eaten'); await has('26.5'); await has('/ 80 g');
-    const filled = async (at, what) => { const all = await at.boundingBox(); return Math.round((await at.locator(what).boundingBox()).width / all.width * 100); };
+    const filled = async (at, what) => { const all = await at.boundingBox(); const fill = await at.locator(what).boundingBox();
+      assert(Math.abs(fill.y - all.y) < 1 && Math.abs(fill.height - all.height) < 1, 'the filled part sits outside its bar, so nothing shows'); return Math.round(fill.width / all.width * 100); };
     t.filled = filled; await page.waitForTimeout(400); assert.equal(await filled(page.locator('.head .daybar'), '.eaten'), 51); // 1,015 of 2,000
     assert.equal(await page.locator('.head .over').count(), 0);
     await page.waitForTimeout(500); await noSideways(); await shot('3-today');
@@ -177,6 +178,58 @@ async function logging(t) {
     await page.getByText('Add food to this day').click(); await h1('Add Food');
     assert.equal(await page.locator('[name=date]').inputValue(), day(1));
     await page.goBack(); await h1('Yesterday');
+  });
+}
+
+// Every way the calorie bar can go missing or mislead.
+async function calorieBar(t) {
+  const { page, url, seed, h1, tab, has, toast, imp, shot } = t;
+  const setTargets = async (targets) => { // as an earlier version would have saved them
+    await page.evaluate((value) => new Promise((ok, no) => { const r = indexedDB.open('calorie-tracker'); r.onerror = no; r.onsuccess = () => { const tx = r.result.transaction('settings', 'readwrite'); const s = tx.objectStore('settings'); s.get('targets').onsuccess = (e) => s.put({ ...e.target.result, value }); tx.oncomplete = () => { r.result.close(); ok(); }; tx.onerror = no; }; }), targets);
+    await page.reload();
+  };
+  const bar = page.locator('.head .daybar');
+  await seed();
+  await check('says why the calorie bar is missing, and saving the grams brings it back', async () => {
+    await setTargets({ calories: null, protein: 120, carbs: 200, fat: 80 });
+    await has('2,000 calories a day'); await has('Not saved yet. Tap Save targets');
+    await tab('Today'); assert.equal(await bar.count(), 0); await has('Your calorie bar is missing'); await t.noCuts('Missing bar'); await shot('9-no-bar');
+    await page.getByText('Open Settings').click(); await h1('Settings'); await page.getByText('Save targets', { exact: true }).click(); await toast('Targets saved');
+    assert.equal(await page.getByText('Not saved yet').count(), 0);
+    await tab('Today'); await bar.waitFor(); await has('920 of 2,000 eaten'); assert.equal(await page.getByText('Your calorie bar is missing').count(), 0);
+  });
+  await check('a target of 0 leaves no stray 0 behind', async () => {
+    await setTargets({ calories: 1400, protein: 150, carbs: 200, fat: 0 }); await tab('Today'); await bar.waitFor();
+    assert.equal((await page.locator('.macros > div').nth(2).innerText()).replace(/\s+/g, ' ').trim(), 'Fat 26.5 g');
+    await setTargets({ calories: 0, protein: 0, carbs: 0, fat: 0 }); await h1('Today'); await has('Set your daily targets');
+    assert.equal((await page.locator('.leftrow').innerText()).replace(/\s+/g, ' ').trim(), '920 calories');
+  });
+  await check('saving empty boxes keeps an older calorie target', async () => {
+    await setTargets({ calories: 2000, protein: null, carbs: null, fat: null });
+    await tab('Settings'); await page.getByText('Save targets', { exact: true }).click(); await toast('Your target stays at 2,000'); await tab('Today'); await has('920 of 2,000 eaten'); await bar.waitFor();
+    await setTargets({ calories: 2000, protein: 120, carbs: 200, fat: 80 }); // targets in grams can still be cleared
+    await tab('Settings'); for (const k of ['protein', 'carbs', 'fat']) await page.locator(`[name=${k}]`).fill(''); await page.getByText('Save targets', { exact: true }).click(); await toast('Targets cleared'); await tab('Today'); await has('Set your daily targets');
+  });
+  await check('the bar is really painted on the screen, on Today and in History', async () => {
+    await setTargets({ calories: 2000, protein: 120, carbs: 200, fat: 80 });
+    // The colour in the picture of the bar, a fifth and four fifths of the way along. 920 of 2,000 reaches the first and not the second.
+    const colours = async (at) => page.evaluate(async (src) => { const i = new Image(); i.src = src; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0); return [0.2, 0.8].map((f) => [...x.getImageData(Math.round(i.width * f), Math.round(i.height / 2), 1, 1).data].slice(0, 3).join()); }, `data:image/png;base64,${(await at.screenshot()).toString('base64')}`);
+    await tab('Today'); await bar.waitFor(); await page.waitForTimeout(500); let [on, off] = await colours(bar); assert.equal(on, '255,178,135'); assert.notEqual(off, on); await shot('9-today-bar');
+    await tab('History'); await page.waitForTimeout(500); [on, off] = await colours(page.locator('.days .daybar').first()); assert.equal(on, '23,73,58'); assert.notEqual(off, on);
+  });
+  await check('the part over target has its own colour in every colour choice, light and dark', async () => {
+    await setTargets({ calories: 2000, protein: 120, carbs: 200, fat: 80 });
+    for (const name of ['Pine', 'Berry', 'Sea', 'Clay', 'Violet', 'Charcoal']) {
+      await tab('Settings'); const button = page.getByRole('button', { name, exact: true }); await button.click();
+      await tab('History'); const row = page.locator('.days .daybar').filter({ has: page.locator('.over') });
+      for (const colorScheme of ['light', 'dark']) {
+        await page.emulateMedia({ colorScheme });
+        const rgb = await row.evaluate((el) => ['.eaten', '.over'].map((s) => { const c = document.createElement('canvas').getContext('2d'); c.fillStyle = getComputedStyle(el.querySelector(s)).backgroundColor; c.fillRect(0, 0, 1, 1); return [...c.getImageData(0, 0, 1, 1).data].slice(0, 3); }));
+        assert(Math.hypot(...rgb[0].map((n, i) => n - rgb[1][i])) > 50, `${name}, ${colorScheme}: ${rgb.join(' and ')}`);
+        if (name === 'Pine' || name === 'Berry') await shot(`9-over-${name}-${colorScheme}`);
+      }
+      await page.emulateMedia({ colorScheme: 'light' });
+    }
   });
 }
 
@@ -582,7 +635,7 @@ async function templates(t) {
   await seed();
   // The restaurants' own numbers for finished items, plus or minus the ingredients changed.
   await check('starts a pizza from the Domino’s menu, changes it, and keeps it through a backup', async () => {
-    const eaten = (text) => page.locator('.eaten', { hasText: text }).waitFor();
+    const eaten = (text) => page.locator('.slices', { hasText: text }).waitFor();
     const lines = (text) => page.locator('.rough', { hasText: text }).waitFor();
     const pressed = () => page.locator('.picks [aria-pressed=true]').allInnerTexts();
     await page.setViewportSize({ width: 390, height: 844 });
@@ -607,7 +660,24 @@ async function templates(t) {
     await page.locator('.back').click(); await h1('Donair pizza (medium, stuffed crust)');
     await page.goto(url + '#start/dominos'); await h1('Domino’s'); await open('Pasta'); await page.getByText('Chicken alfredo pasta').click(); await sum('570 calories'); await open('Toppings'); await part('Chicken'); await sum('500 calories'); // 570 - 70
     await page.locator('.back').click(); await h1('Domino’s'); await page.locator('.back').click(); await h1('Add Food');
+    await page.locator('[name=name]').fill('dominos'); await page.getByText('Build a Domino’s order').click(); await h1('Domino’s'); await page.locator('.back').click(); await h1('Add Food'); assert.equal(await page.locator('[name=name]').inputValue(), 'dominos'); await page.locator('.results li').first().waitFor();
     await page.goto(url + '#start/dominos'); await h1('Domino’s'); await open('Pasta'); await page.getByText('Creamy 5-cheese').click(); await page.locator('.rough', { hasText: 'Also in it: pizza cheese, cheddar' }).waitFor(); await sum('820 calories');
+  });
+  await check('an ingredient without a number in one crust comes back in the next, unless it was taken off', async () => {
+    const pizza = async (name) => { await page.goto(url + '#today'); await h1('Today'); await page.goto(url + '#start/dominos'); await h1('Domino’s'); await open('Pizza'); await page.locator('details[open]').getByText(name, { exact: true }).click(); await h1(name); };
+    await pizza('Spicy chicken bacon ranch pizza'); await press('Hand tossed'); await sum('290 calories'); await press('Pan'); await sum('390 calories'); // Domino's own numbers
+    await press('Hand tossed'); await open('Toppings'); await part('Bacon'); await sum('260 calories'); await press('New York style'); await press('Hand tossed'); await sum('260 calories'); // 290 - 30, and it stays off
+    await press('New York style'); await press('Add food'); await h1('Today');
+    const again = async () => { await page.locator('.list').getByText('Domino’s Spicy chicken bacon ranch').click(); await page.getByText('Change ingredients').click(); await h1('Spicy chicken bacon ranch pizza'); };
+    await again(); await press('Hand tossed'); await sum('260 calories'); // still off after saving
+    await open('Toppings'); await part('Bacon'); await sum('290 calories'); await press('New York style'); await press('Save changes'); await h1('Today');
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const b = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
+    const e = b.entries.find((x) => x.name.includes('Spicy')); assert.deepEqual(Object.values(e.build.aside).length > 0, true); const { aside, ...older } = e.build; // version 9 kept no such list
+    b.entries = [{ ...e, updatedAt: Date.now() }, { ...e, id: 'older1', name: 'Older ranch', build: older }]; await t.imp(b); await toast('1 added');
+    await tab('Today'); await again(); await press('Hand tossed'); await sum('290 calories');
+    await tab('Today'); await page.locator('.list').getByText('Older ranch').click(); await page.getByText('Change ingredients').click(); await press('Hand tossed'); await sum('290 calories');
+    // The sauce picked since wins over the one set aside: 110 + 25 + 50 + 10 + 10.
+    await pizza('Hawaiian pizza'); await press('Stuffed'); await open('Sauce'); await part('Alfredo sauce'); await press('Hand tossed'); await sum('205 calories');
   });
   await check('starts from the menus of Chipotle, Pita Pit and Subway; barBURRITO has none', async () => {
     const pick = async (shop, item) => { await page.goto(url + '#today'); await h1('Today'); await page.goto(url + '#restaurants'); await h1('Pick a Restaurant'); await page.locator('.list').getByText(shop, { exact: true }).click(); await h1(shop); await page.locator('.list, .menu').getByText(item, { exact: true }).click(); await h1(item); };
@@ -657,7 +727,7 @@ async function otherRestaurants(t) {
     await tab('Saved Meals'); await page.getByText('Gyro again').first().click(); await page.locator('.items').waitFor(); await page.getByText('Change ingredients').click(); await sum('1,170 calories');
   });
   // Added up by hand from pages 2 to 14 and 19 of Domino's Canada guide.
-  const eaten = (text) => page.locator('.eaten', { hasText: text }).waitFor();
+  const eaten = (text) => page.locator('.slices', { hasText: text }).waitFor();
   await check('Domino’s: a pizza by size, crust and slices, changed after logging', async () => {
     const pressed = () => page.locator('.picks [aria-pressed=true]').allInnerTexts();
     const row = (name) => page.locator('details[open] li').filter({ has: page.getByText(name, { exact: true }) });
@@ -895,7 +965,7 @@ async function iphone({ page, url, has }) {
   await Promise.all([
     files().catch(() => {}),
     part(browser, logging), part(browser, backups), part(browser, offlineAndUpdates), part(browser, install),
-    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, upgradeFromVersion5), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, templates), part(browser, menus), part(browser, look), part(browser, labelNumbers), part(withCamera, scanning),
+    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, upgradeFromVersion5), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, templates), part(browser, calorieBar), part(browser, menus), part(browser, look), part(browser, labelNumbers), part(withCamera, scanning),
     part(browser, iphone, 'iPhone 13'),
   ]);
   await browser.close(); await withCamera.close(); fs.rmSync(films, { recursive: true });
