@@ -68,7 +68,7 @@ export const getSetting = async (key) => (await run('settings', 'readonly', (tx)
 export const putSetting = (key, value) => run('settings', 'readwrite', (tx) => { tx.objectStore('settings').put({ key, value }); });
 
 // Adds a backup to what is already here. Nothing is removed; if both have the same item, the newest one wins.
-export async function mergeBackup(entries, meals, scanned, targets) {
+export async function mergeBackup(entries, meals, scanned, targets, leaveOut) {
   const count = { added: 0, updated: 0 };
   await run(['entries', 'meals', 'scanned', 'settings'], 'readwrite', (tx) => {
     for (const [name, items] of [['entries', entries], ['meals', meals], ['scanned', scanned]]) {
@@ -83,11 +83,20 @@ export async function mergeBackup(entries, meals, scanned, targets) {
         };
       }
     }
+    const settings = tx.objectStore('settings');
     if (targets) {
-      const settings = tx.objectStore('settings');
       const req = settings.get('targets');
       req.onsuccess = () => {
         if (!req.result || targets.updatedAt > req.result.value.updatedAt) settings.put({ key: 'targets', value: targets });
+      };
+    }
+    // What Suggest a meal leaves out. Never suggest keeps every word from both, so importing can't bring back something the owner avoids.
+    if (leaveOut) {
+      const req = settings.get('leaveOut');
+      req.onsuccess = () => {
+        const here = req.result?.value;
+        const newest = !here || leaveOut.updatedAt > here.updatedAt ? leaveOut : here;
+        settings.put({ key: 'leaveOut', value: { ...newest, never: [...new Set([...(here?.never ?? []), ...leaveOut.never])] } });
       };
     }
   });

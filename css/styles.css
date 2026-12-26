@@ -308,6 +308,39 @@ section a { color: var(--link); font-weight: 600; }
   font: inherit; font-size: .9375rem; font-weight: 650; color: var(--link);
 }
 
+/* Suggest a meal */
+.dock:not(:has(.sum)) > .btn { flex: 1; width: auto; }
+.wishes section + section { margin-top: 1.25rem; padding-top: 1.25rem; }
+.wishes .pick { margin-top: .5rem; }
+.wishes p, .wishes .filter:first-child { margin-top: .625rem; }
+.filter + .filter { padding-top: .875rem; }
+.wishes .filter:last-child { border-bottom: 0; padding-bottom: 0; }
+.wishes + .open { margin: 1.25rem 0 1rem; border-top: 1px solid var(--line); }
+.ideas a { padding: .875rem 0; }
+.head + .ideas li:first-child a { padding-top: 0; }
+.ideas a > span:first-child > span { display: block; }
+.ideas .name { font-size: 1.0625rem; line-height: 1.3; }
+.ideas .detail, .ideas .macro, .ideas .off { margin-top: .1875rem; }
+.ideas .swap { width: fit-content; margin: .375rem 0 .1875rem; padding: .125rem .5rem; border-radius: .375rem; font-size: .9375rem; font-weight: 650; background: var(--tint); }
+.ideas .macro { font-size: .9375rem; }
+.ideas .off { font-size: .9375rem; font-weight: 650; }
+.foods { margin-bottom: 1rem; border-top: 1px solid var(--line); }
+.plainweight + .foods { margin-top: .75rem; }
+.foods li { display: flex; align-items: center; gap: .75rem; padding: .625rem 0; border-bottom: 1px solid var(--line); }
+.foods li > span { flex: 1; min-width: 0; }
+.foods li > span > span { display: block; }
+.foods .stepper { gap: .5rem; }
+.none .name { color: var(--soft); font-weight: 550; }
+#leaveout { scroll-margin-top: 1rem; }
+#leaveout .filter:first-child { padding-top: .75rem; }
+.never { display: grid; gap: .875rem; }
+.addword { display: flex; align-items: flex-end; gap: .625rem; }
+.addword label { flex: 1; }
+.addword .btn { flex: none; width: auto; min-height: 2.875rem; }
+.words li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; border-bottom: 1px solid var(--line); }
+.words .x { flex: none; }
+.never .note { margin: 0; }
+
 /* Colour choices */
 .themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: .625rem; margin-top: .875rem; }
 .themes button {

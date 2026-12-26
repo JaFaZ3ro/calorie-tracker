@@ -100,16 +100,16 @@ FOODS = {
     'cinnamon': (178, 'Cinnamon (ground)', 'cinnamon', 'free', ''),
 }
 
-# Things eaten whole, by Health Canada's own weight for one: (how the food list calls it, one, several)
+# Things eaten whole, by Health Canada's own weight for one: (how the food list calls it, one, several, how much one step changes it)
 PIECES = {
-    'egg': ('1 large egg', 'large egg', 'large eggs'),
-    'banana': ('1 medium (18cm to 20cm long)', 'medium banana', 'medium bananas'),
-    'apple': ('1 small fruit (6.9cm dia)', 'small apple', 'small apples'),
-    'bread': ('1 slice', 'slice', 'slices'),
-    'bagel': ('1 medium bagel (9-10cm dia)', 'medium bagel', 'medium bagels'),
-    'pita': ('1 pita (16.5 cm dia)', 'large pita', 'large pitas'),
-    'tortilla': ('1 tortilla (17.8-20cm dia)', 'medium tortilla', 'medium tortillas'),
-    'rice cakes': ('1 cake', 'rice cake', 'rice cakes'),
+    'egg': ('1 large egg', 'large egg', 'large eggs', 1),
+    'banana': ('1 medium (18cm to 20cm long)', 'medium banana', 'medium bananas', 0.5),
+    'apple': ('1 small fruit (6.9cm dia)', 'small apple', 'small apples', 0.5),
+    'bread': ('1 slice', 'slice', 'slices', 1),
+    'bagel': ('1 medium bagel (9-10cm dia)', 'medium bagel', 'medium bagels', 0.5),
+    'pita': ('1 pita (16.5 cm dia)', 'large pita', 'large pitas', 0.5),
+    'tortilla': ('1 tortilla (17.8-20cm dia)', 'medium tortilla', 'medium tortillas', 1),
+    'rice cakes': ('1 cake', 'rice cake', 'rice cakes', 1),
 }
 
 # (name, rough minutes, {food: grams, or how many for the foods in PIECES}, a tip or '')
@@ -163,7 +163,7 @@ for key, (code, name, shown, kind, contains) in FOODS.items():
     if not set(contains.split()) <= {'meat', 'fish', 'dairy', 'eggs', 'nuts', 'gluten'}: fail(f'{key}: unknown word in {contains}')
 
 ONE = {}
-for key, (measure, _, _) in PIECES.items():
+for key, (measure, *_) in PIECES.items():
     food = LIST[FOODS[key][0]]
     names = [cnf['measures'][i] for i in food[8][::2]]
     if measure not in names: fail(f'{key}: the food list no longer gives the weight of "{measure}"')
@@ -190,7 +190,7 @@ for when, rows in MEALS.items():
 if [len(rows) for rows in MEALS.values()] != [8, 9, 9, 4]: fail('there should be 8 breakfasts, 9 lunches, 9 dinners and 4 snacks')
 if set(FOODS) - set(used): fail(f'not used in any meal: {", ".join(set(FOODS) - set(used))}')
 
-# food number: [name shown, 1 if it counts as whole food, 1 if it is oil or seasoning, what it contains, one piece: [grams, one, several]]
+# food number: [name shown, 1 if it counts as whole food, 1 if it is oil or seasoning, what it contains, one piece: [grams, one, several, step]]
 foods = {code: [shown, int(kind == 'whole'), int(kind == 'free'), contains.split(), *([[ONE[key], *PIECES[key][1:]]] if key in PIECES else [])]
          for key, (code, _, shown, kind, contains) in FOODS.items()}
 with open(out, 'w') as f:

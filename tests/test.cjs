@@ -11,6 +11,7 @@ const { execSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const SHOTS = process.argv[2];
+const ONLY = process.argv[3]?.split(','); // names of parts, to run just those: node tests/test.cjs /tmp/shots savedMeals,menus
 const WAIT = 5000;
 const TABS = { Today: 'today', 'Add Food': 'add', 'Saved Meals': 'meals', History: 'history', Settings: 'settings' };
 const TYPES = { html: 'text/html', js: 'text/javascript', css: 'text/css', webmanifest: 'application/manifest+json', png: 'image/png', woff2: 'font/woff2', json: 'application/json', wasm: 'application/wasm' };
@@ -30,6 +31,7 @@ async function check(name, fn) {
 
 // Runs one part. Its checks build on each other, so it stops at its first failure.
 async function part(browser, run, device = 'Pixel 5') {
+  if (ONLY && !ONLY.includes(run.name)) return;
   const allowed = [];
   const t = { allow: (what) => allowed.push(what), removed: {}, edit: (_file, body) => body }; // edit lets a test pretend a new version was published
   const missing = [];
@@ -563,6 +565,210 @@ async function upgradeFromVersion1(t) {
 }
 
 // The same from version 5, the last one before the barcode scanner, with a saved meal as well.
+// Suggest a meal: the working-out on its own, then the screens. The clock is set, because the meal depends on the time of day.
+async function suggestLogic(t) {
+  const { page, url } = t;
+  await page.goto(url);
+  const run = (fn, arg) => page.evaluate(`(async (a) => { const S = await import('./js/suggest.js'); return (${fn})(S, a); })(${JSON.stringify(arg ?? null)})`);
+  const T = { calories: 2000, protein: 120, carbs: 200, fat: 80 };
+  const none = { calories: 0, protein: 0, carbs: 0, fat: 0 };
+  const find = (o) => run('async (S, a) => { const r = await S.findIdeas(a); return { ...r, ideas: r.ideas.map((i) => ({ ...i, meal: i.meal && { id: i.meal.id, when: i.meal.when, quick: i.meal.quick, easy: i.meal.easy, whole: i.meal.whole } })) }; }', { targets: T, eaten: none, ...o, wish: { meal: 'dinner', kind: 'either', ...o.wish } });
+
+  await check('shares out the day across this meal and the later ones', async () => {
+    const share = (eaten, meal, targets = T) => run('(S, a) => S.shareOut(...a)', [targets, eaten, meal]);
+    assert.deepEqual((await share(none, 'breakfast')).share, { calories: 500, protein: 30, carbs: 50, fat: 20 }); // 25%
+    const lunch = await share({ calories: 500, protein: 30, carbs: 50, fat: 20 }, 'lunch');
+    assert.equal(Math.round(lunch.share.calories), 600); assert.equal(Math.round(lunch.share.protein), 36); // 30 of the 75 parts still to come
+    assert.equal(Math.round((await share(none, 'lunch')).share.calories), 800); // breakfast skipped: its part is shared by the rest
+    assert.equal(Math.round((await share(none, 'dinner')).share.calories), 1556);
+    assert.deepEqual((await share({ ...none, calories: 1700 }, 'snack')).share.calories, 300); // the last one gets everything left
+    assert.equal((await share({ ...none, calories: 2300, fat: 90 }, 'dinner')).share.calories, 0);
+    assert.equal((await share(none, 'dinner', { ...T, fat: null })).share.fat, null);
+    assert.deepEqual(await run('(S) => [6, 10, 11, 14, 15, 20, 21, 23].map(S.mealAt)'), ['breakfast', 'breakfast', 'lunch', 'lunch', 'dinner', 'dinner', 'snack', 'snack']);
+  });
+  await check('puts protein first, then calories, then carbs and fat', async () => {
+    const share = { calories: 600, protein: 40, carbs: 60, fat: 22 };
+    const d = (calories, protein, carbs, fat) => run('(S, a) => S.distance(...a)', [{ calories, protein, carbs, fat }, share]);
+    const [exact, lowProtein, over, carbsOff] = [await d(600, 40, 60, 22), await d(600, 20, 80, 22), await d(680, 40, 80, 22), await d(600, 40, 80, 13)];
+    assert(exact < 0.02 && exact < carbsOff && carbsOff < over && over < lowProtein, [exact, carbsOff, over, lowProtein].join());
+    assert.deepEqual(await run('(S, a) => S.whatIsOff(...a)', [{ calories: 680, protein: 30, carbs: 60, fat: 34 }, share]), ['10 g short on protein', '80 calories over', '12 g over on fat']);
+    assert.deepEqual(await run('(S, a) => S.whatIsOff(...a)', [{ calories: 600, protein: 60, carbs: 60, fat: 22 }, share]), []);
+  });
+  await check('every idea adds up, has all its numbers, and says what it changed', async () => {
+    const bad = await run(`async (S, T) => {
+      const F = await import('./js/foods.js'); const list = await F.loadFoods(); const shops = await F.loadShops(); const bad = []; let seen = 0;
+      for (const [meal, eaten] of [['breakfast', 0], ['lunch', 500], ['dinner', 1100], ['dinner', 0], ['snack', 1800], ['dinner', 2100]]) {
+        const { ideas, left } = await S.findIdeas({ wish: { meal, kind: 'either' }, targets: T, eaten: { calories: eaten, protein: eaten * 0.06, carbs: eaten * 0.1, fat: eaten * 0.04 } });
+        for (const i of ideas) {
+          seen++;
+          const t = i.build ? (i.build.shop ? F.totalOfOrder(i.build, shops.find((s) => s.id === i.build.shop)) : F.totalOfBuild(i.build, list))
+            : i.type === 'food' ? F.amountOf(list.byId.get(i.food), F.portionsOf(list.byId.get(i.food))[i.portion], 1) : S.addUp(S.homeItems(i.meal, i.amounts));
+          for (const k of ['calories', 'protein', 'carbs', 'fat']) if (!Number.isFinite(i.numbers[k]) || Math.abs(t[k] - i.numbers[k]) > 0.01 || Math.abs(left[k] - t[k] - i.after[k]) > 0.11) bad.push([i.name, k, t[k], i.numbers[k], i.after[k]]);
+          if (!i.source) bad.push([i.name, 'no source']);
+          if (i.says.length > 2) bad.push([i.name, i.says]);
+          if (i.build?.shop) { const shop = shops.find((s) => s.id === i.build.shop); for (const k of Object.keys(i.build.parts)) if (F.looksWrong(shop.byKey.get(k), i.build.size)) bad.push([i.name, k, 'looks wrong']); }
+          if (i.type === 'food' && list.byId.get(i.food).odd) bad.push([i.name, 'looks wrong']);
+          if (i.type === 'home') i.amounts.forEach((n, at) => { const p = i.meal.foods[at]; if (n % p.step > 1e-9 || n > p.normal * 1.5 + p.step || n < Math.min(p.step, p.normal * 0.5 - p.step)) bad.push([i.name, p.name, n]); });
+        }
+      }
+      return { bad, seen };
+    }`, T);
+    assert.deepEqual(bad.bad, []); assert(bad.seen > 300, String(bad.seen));
+  });
+  await check('Quick, Easy, Whole foods and Takeaway do what they say', async () => {
+    const home = await find({ wish: { kind: 'home', quick: true, easy: true } });
+    assert(home.ideas.length > 2 && home.ideas.every((i) => i.type === 'home' && i.meal.quick && i.meal.easy));
+    const either = await find({ wish: { quick: true } });
+    assert(either.ideas.some((i) => i.place) && either.ideas.every((i) => i.place || i.meal.quick)); // restaurants are not filtered by it
+    const natural = await find({ wish: { whole: true } }); assert(natural.ideas.length && natural.ideas.every((i) => i.meal?.whole)); // restaurants never count
+    const out = await find({ wish: { kind: 'takeaway' } }); assert(out.ideas.every((i) => i.place));
+    assert.deepEqual([...new Set(out.ideas.map((i) => i.place))].sort(), ['barburrito', 'chipotle', 'dominos', 'jjbean', 'pitapit', 'subway']);
+    assert.equal(new Set(out.ideas.slice(0, 3).map((i) => i.place)).size, 3); // three different places
+  });
+  await check('restaurants that are off never show, also in saved meals', async () => {
+    const saved = [{ id: 'a', name: 'My usual', items: [{ name: 'Subway sub: Chicken', calories: 700, protein: 47, carbs: 62, fat: 27, build: { size: 'six', menu: null, parts: {} } }] }];
+    const r = await find({ saved, closed: ['subway', 'dominos'] });
+    assert(r.ideas.length > 10 && !r.ideas.some((i) => ['subway', 'dominos'].includes(i.place) || i.type === 'saved'));
+    assert((await find({ saved })).ideas.some((i) => i.type === 'saved'));
+  });
+  await check('Never suggest hides by name, ingredient and kind of food', async () => {
+    const saved = [{ id: 'a', name: 'Friday', items: [{ name: 'Pasta with mushrooms', calories: 700, protein: 47, carbs: 62, fat: 27 }] }];
+    const all = async (never) => { const list = []; for (const meal of ['breakfast', 'dinner', 'snack']) list.push(...(await find({ wish: { meal }, never, saved })).ideas); return list; };
+    const everything = await all([]); assert(everything.some((i) => /mushroom/i.test(i.texts.join())) && everything.some((i) => i.type === 'saved'));
+    const left = await all(['mushroom']); assert(left.length < everything.length && !left.some((i) => /mushroom/i.test(i.texts.join())));
+    const names = async (never) => (await all([never])).map((i) => i.name).join('; ');
+    const [meat, fish, dairy, eggs, nuts, gluten] = [await names('meat'), await names('fish'), await names('dairy'), await names('eggs'), await names('nuts'), await names('gluten')];
+    for (const [text, no] of [[meat, /chicken(?! noodle)|steak|ham\b|turkey|bolognese|pepperoni|meat|bacon|b\.m\.t|cold cut/i], [fish, /tuna|salmon|cod\b|shrimp/i], [dairy, /chees|yogurt|pizza|parfait|croissant(?!.*vegan)/i], [eggs, /\begg|mayo|caesar/i], [nuts, /almond|peanut|walnut|pecan|\bnut\b/i], [gluten, /sandwich(?!.*gluten)|bagel|spaghetti|pizza|pita\b|muffin(?! \(gluten)/i]]) assert.doesNotMatch(text.replace(/Pita Pit/g, ''), no);
+    for (const text of [meat, fish, dairy, eggs, nuts, gluten]) assert(text.split('; ').length > 8);
+    assert.equal(await run('(S) => S.countHidden("mushrom", [])'), 0); assert(await run('(S) => S.countHidden("mushrooms", [])') > 3);
+  });
+  await check('saved meals: first when as good, by their mark, and never with a missing number', async () => {
+    const item = { name: 'Dish', calories: 700, protein: 47, carbs: 62, fat: 27 };
+    const saved = [{ id: 'a', name: 'Out', kind: 'takeaway', items: [item] }, { id: 'b', name: 'In', kind: 'home', items: [item] }, { id: 'c', name: 'Any', items: [item] }, { id: 'd', name: 'Gap', items: [item, { ...item, fat: null }] }];
+    const eaten = { calories: 1100, protein: 60, carbs: 120, fat: 45 };
+    const names = async (kind) => { const r = await find({ wish: { kind }, saved, eaten }); return [r.ideas.filter((i) => i.type === 'saved').map((i) => i.name).sort().join(), r.unread.join(), r.ideas[0].type]; };
+    assert.deepEqual(await names('either'), ['Any,In,Out', 'Gap', 'saved']); assert.deepEqual(await names('takeaway'), ['Any,Out', 'Gap', 'saved']); assert.deepEqual(await names('home'), ['Any,In', 'Gap', 'saved']);
+  });
+  await check('at or over the calories it offers the lightest, with protein first if short', async () => {
+    const eaten = { calories: 2050, protein: 80, carbs: 230, fat: 80 };
+    const short = await find({ eaten }); assert(short.over && short.shortOnProtein);
+    const [a, b, c] = short.ideas; assert([a, b, c].every((i) => i.numbers.calories <= 250 && i.after.calories < 0)); assert(a.numbers.protein >= 15);
+    const fine = await find({ eaten: { ...eaten, protein: 130 } }); assert(!fine.shortOnProtein); assert(fine.ideas[0].numbers.calories <= Math.min(...fine.ideas.map((i) => i.numbers.calories)));
+    assert((await find({ eaten: { ...eaten, calories: 2000 } })).over);
+  });
+}
+
+async function suggestScreens(t) {
+  const { page, url, h1, has, tab, toast, shot, noSideways, noCuts } = t;
+  const at = (hour) => page.clock.setFixedTime(new Date(new Date().setHours(hour, 0, 0, 0)));
+  const press = (name) => page.getByRole('button', { name, exact: true }).click();
+  const on = (name) => page.locator(`button[aria-pressed=true]`, { hasText: name }).count();
+  const seen = async (name) => { await noSideways(); await noCuts(name); await shot(name); };
+  const stored = (store) => page.evaluate((s) => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const q = r.result.transaction(s).objectStore(s).getAll(); q.onsuccess = () => { r.result.close(); ok(q.result); }; }; }), store);
+  const count = async () => (await stored('entries')).length;
+  const open = async (kind) => { await tab('Today'); await page.getByText('Suggest a meal', { exact: true }).click(); await h1('Suggest a Meal'); if (kind) await press(kind); await page.getByText('Show ideas').click(); await page.locator('.ideas li').nth(2).waitFor(); };
+  await at(17);
+  await check('without targets it says so and links to them', async () => {
+    await page.goto(url); await page.getByText('Suggest a meal', { exact: true }).click(); await has('needs your daily targets first'); await seen('60-no-targets');
+    await page.getByText('Set your targets').click(); await h1('Settings');
+  });
+  await check('picks the meal from the time and remembers the other choices', async () => {
+    await t.imp({ ...SAMPLE, meals: [{ id: 'm1', name: 'Rice bowl', items: [{ name: 'Rice bowl', calories: 840, protein: 55, carbs: 78, fat: 33 }], createdAt: 5, updatedAt: 5 }] }); await toast('6 added');
+    await tab('Today'); await shot('61-today'); const [a, b] = [await page.locator('.dock .btn').nth(0).boundingBox(), await page.locator('.dock .btn').nth(1).boundingBox()]; assert(Math.abs(a.width - b.width) < 2 && a.height < 50 && b.height < 50);
+    await page.getByText('Suggest a meal', { exact: true }).click(); await h1('Suggest a Meal'); assert.equal(await on('Dinner'), 1); assert.equal(await on('Either'), 1); await seen('62-suggest');
+    await page.locator('.filter', { hasText: 'Quick' }).click(); await press('Home-made'); await press('Lunch'); assert.equal(await on('Lunch'), 1);
+    await page.waitForTimeout(200); await page.reload(); await h1('Suggest a Meal'); assert.equal(await on('Home-made'), 1); assert.equal(await on('Quick'), 1); assert.equal(await on('Dinner'), 1);
+    await press('Takeaway'); await has('Whole foods are off for takeaway'); assert.equal(await page.locator('.wishes .filter').count(), 0); await press('Either'); assert.equal(await on('Quick'), 1); await page.locator('.filter', { hasText: 'Quick' }).click();
+    for (const [hour, meal] of [[9, 'Breakfast'], [11, 'Lunch'], [22, 'Snack']]) { await at(hour); await tab('Today'); await page.getByText('Suggest a meal', { exact: true }).click(); await h1('Suggest a Meal'); assert.equal(await on(meal), 1, meal); }
+    await at(17);
+  });
+  await check('shows three ideas, then others, and logs nothing by itself', async () => {
+    await open(); assert.equal(await page.locator('.ideas li').count(), 3); assert.equal(await page.locator('.ideas .name').first().innerText(), 'Rice bowl'); assert.equal(await page.getByText('Leaves ').count(), 3); assert.equal(await page.locator('.ideas').getByText('Source:').count(), 3); await seen('63-ideas');
+    const first = await page.locator('.ideas .name').allInnerTexts(); await press('Show me others'); await page.waitForFunction((x) => document.querySelector('.ideas .name').textContent !== x, first[0]);
+    assert(!(await page.locator('.ideas .name').allInnerTexts()).some((n) => first.includes(n))); await seen('64-others'); assert.equal(await count(), 5);
+  });
+  await check('a home-made idea can be changed, saved and added', async () => {
+    await open('Home-made'); await page.locator('.ideas a').nth(1).click(); await page.locator('.foods li').first().waitFor(); await has('a rough time'); await seen('65-home');
+    const name = await page.locator('h1').innerText(); const total = () => page.locator('.sum b').innerText(); const before = await total();
+    await page.locator('.foods [aria-label^=More]').first().click(); assert.notEqual(await total(), before);
+    const less = page.locator('.foods li').nth(1).locator('[aria-label^=Less]'); while (await less.isEnabled()) await less.click(); await has('Left out');
+    await press('Save for next time'); await toast(`Saved ${name}`); const kept = (await stored('meals')).find((m) => m.name === name); assert.equal(kept.kind, 'home'); assert.equal(await count(), 5);
+    const now = await total(); await press('Add to today'); await h1('Today'); await toast(`Added ${name}`); const entry = (await stored('entries')).find((e) => e.name === name);
+    assert.equal(`${entry.calories.toLocaleString()} calories`, now); assert.equal(entry.items.length, kept.items.length); assert(entry.items.every((i) => i.source.startsWith('Canadian Nutrient File')));
+    await page.locator('#toast').getByText('Undo').click(); await page.waitForFunction((n) => !document.querySelector('.list').textContent.includes(n), name);
+  });
+  await check('a restaurant idea opens in the builder and stays changeable', async () => {
+    await open('Takeaway'); const swap = page.locator('.ideas a', { has: page.locator('.swap') });
+    for (let i = 0; i < 8 && !await swap.count(); i++) { await press('Show me others'); await page.waitForTimeout(150); }
+    const calories = await swap.first().locator('.cal').innerText(); await swap.first().click(); await has('Suggested with'); await seen('66-order'); assert.equal((await page.locator('.sum b').innerText()).replace(/\D/g, ''), calories.replace(/\D/g, ''));
+    await press('Save for next time'); await toast('It’s in Saved Meals'); assert((await stored('meals')).some((m) => m.kind === 'takeaway' && m.items[0].build)); assert.equal(await count(), 5);
+    await press('Add to today'); await h1('Today'); const entry = (await stored('entries')).at(-1) && (await stored('entries')).find((e) => e.build); assert.equal(String(entry.calories), calories.replace(/\D/g, ''));
+    await page.goto(`${url}#edit/${entry.id}`); await page.getByText('Change ingredients').click(); await page.locator('.groups summary').first().waitFor(); await press('Save changes'); await toast('Changes saved');
+    await page.locator('.list').getByText(entry.name).click(); await page.getByText('Delete food').click(); await h1('Today');
+  });
+  await check('a saved meal can be added as it is or in another amount', async () => {
+    await open('Either'); await page.locator('.ideas').getByText('Rice bowl', { exact: true }).first().click(); await h1('Rice bowl'); assert.equal(await page.getByText('Save for next time').count(), 0);
+    await page.locator('[aria-label="More Rice bowl"]').click(); await has('1.5 × 1 helping'); await has('1,260 calories'); await page.getByText('Save for next time').waitFor(); await seen('67-saved');
+    await page.locator('[aria-label="Less Rice bowl"]').click(); await press('Add to today'); await has('1,760 of 2,000');
+  });
+  await check('says when nothing fits, and when the calories are used up', async () => {
+    await t.addFood({ name: 'Oil', calories: 180, protein: 0, carbs: 0, fat: 20 }); await open(); await has('Nothing fits this well'); assert(await page.locator('.ideas .off').count() > 0); await has(/ (over|short) on (fat|protein|carbs)/); await seen('68-nothing-fits');
+    await t.addFood({ name: 'Cake', calories: 400, protein: 4, carbs: 50, fat: 20 }); await open(); await has('You’ve reached your calories for today, 340 over'); assert.equal(await page.getByText(/Takes you [\d,]+ calories over/).count(), 3); await seen('69-over');
+    await page.locator('.back').click(); await h1('Suggest a Meal'); await has('No calories left');
+  });
+  await check('Settings: restaurants and Never suggest, which carry on the list', async () => {
+    await page.getByText('Restaurants and foods to leave out').click(); await h1('Settings'); assert(await page.locator('#leaveout').evaluate((el) => Math.abs(el.getBoundingClientRect().top) < 200)); assert.equal(await page.locator('#leaveout .filter[aria-pressed=true]').count(), 6); await has('Don’t rely on it for allergies');
+    await page.locator('[name=protein]').fill('121'); await page.locator('#leaveout .filter', { hasText: 'Domino’s' }).click();
+    const add = async (word) => { await page.locator('[name=never]').fill(word); await press('Add'); };
+    await add('Mushrooms'); await toast('Meals with mushrooms won’t be suggested'); await add('mushrom'); await toast('Check the spelling'); await add('egg'); assert.equal(await on('Eggs'), 1); await add(' '); await has('Type a food'); await press('Fish');
+    assert.equal(await page.locator('[name=protein]').inputValue(), '121'); await page.locator('[name=protein]').fill('120'); await page.locator('#leaveout').scrollIntoViewIfNeeded(); await seen('70-leave-out');
+    await page.getByRole('button', { name: 'Remove mushrom', exact: true }).click(); await page.waitForTimeout(150); await page.reload(); await h1('Settings'); assert.deepEqual(await page.locator('.words .name').allInnerTexts(), ['mushrooms']);
+    const out = (await stored('settings')).find((s) => s.key === 'leaveOut').value; assert.deepEqual([out.closed, out.never], [['dominos'], ['mushrooms', 'eggs', 'fish']]);
+    await page.locator('.back').click(); await h1('Suggest a Meal'); await page.getByText('Show ideas').click(); await page.locator('.ideas li').first().waitFor(); assert(!(await page.locator('.ideas').innerText()).includes('Domino’s'));
+  });
+  await check('backups carry the choices and marks, and importing never drops a word', async () => {
+    await tab('Saved Meals'); await page.locator('.meals').getByText('Rice bowl').click(); await h1('Change Meal'); await press('Home-made'); await seen('71-mark'); await press('Save meal'); await toast('Saved Rice bowl');
+    await tab('Settings'); const [file] = await Promise.all([page.waitForEvent('download'), press('Export Backup')]); const saved = JSON.parse(fs.readFileSync(await file.path(), 'utf8'));
+    assert.equal(saved.format, 4); assert.deepEqual(saved.leaveOut.never, ['mushrooms', 'eggs', 'fish']); assert.deepEqual(saved.leaveOut.closed, ['dominos']); assert.equal(saved.meals.find((m) => m.id === 'm1').kind, 'home');
+    const now = async () => { const v = (await stored('settings')).find((s) => s.key === 'leaveOut')?.value; return v && [v.closed, v.never]; };
+    const imp = async (d) => { await t.imp({ app: 'calorie-tracker', entries: [], ...d }); await toast('Import done'); await page.evaluate(() => { document.getElementById('toast').hidden = true; document.getElementById('toast').textContent = ''; }); };
+    for (const format of [1, 2, 3]) { await imp({ format }); assert.deepEqual(await now(), [['dominos'], ['mushrooms', 'eggs', 'fish']]); } // old backups know nothing about it
+    await imp({ format: 4, leaveOut: { closed: ['jjbean'], never: ['olive'], updatedAt: 1 } }); assert.deepEqual(await now(), [['dominos'], ['mushrooms', 'eggs', 'fish', 'olive']]);
+    await at(18);
+    await imp({ format: 4, leaveOut: { closed: ['subway', 'nowhere', 5], never: [], updatedAt: Date.now() + 1e6 } }); assert.deepEqual(await now(), [['subway'], ['mushrooms', 'eggs', 'fish', 'olive']]);
+    await imp({ format: 4, leaveOut: { closed: 'x', never: [null, 7, '  ', { a: 1 }], updatedAt: 'x' } }); assert.deepEqual((await now())[1], ['mushrooms', 'eggs', 'fish', 'olive']);
+    await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['settings', 'meals'], 'readwrite'); tx.objectStore('settings').delete('leaveOut'); tx.objectStore('meals').clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
+    await imp(saved); assert.deepEqual(await now(), [['dominos'], ['mushrooms', 'eggs', 'fish']]); assert.equal((await stored('meals')).find((m) => m.id === 'm1').kind, 'home'); // onto an empty phone
+    await t.imp({ ...saved, format: 5 }); await toast('newer version');
+  });
+  await check('works offline', async () => {
+    await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await page.waitForFunction(() => navigator.serviceWorker.controller);
+    t.server.closeAllConnections(); await new Promise((r) => t.server.close(r));
+    await page.goto(url); await h1('Today'); await open('Home-made'); await page.locator('.ideas a').first().click(); await page.locator('.foods li').first().waitFor(); const before = await count(); await press('Add to today'); await h1('Today'); assert.equal(await count(), before + 1);
+    await open('Takeaway'); await page.locator('.ideas a').first().click(); await page.locator('.sum b').waitFor();
+    await new Promise((r) => t.server.listen(Number(new URL(url).port), r));
+  });
+}
+
+async function upgradeFromVersion10(t) {
+  const { page, url, tab, has } = t;
+  const V10 = 'd78a2f5';
+  try { execSync(`git cat-file -e ${V10}^{commit}`, { cwd: ROOT, stdio: 'ignore' }); } catch { console.log('SKIP upgrade from version 10: that commit is not in this copy'); return; }
+  const old = Object.fromEntries(['index.html', 'sw.js', 'js/app.js', 'js/db.js', 'js/foods.js', 'css/styles.css'].map((f) => [f, execSync(`git show ${V10}:${f}`, { cwd: ROOT })]));
+  await check('updating from version 10 changes nothing that was saved', async () => {
+    t.edit = (file, body) => old[file] ?? body;
+    await page.goto(url); await page.evaluate(() => navigator.serviceWorker.ready); await page.waitForFunction(() => navigator.serviceWorker.controller);
+    const dump = () => page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const names = [...r.result.objectStoreNames]; const tx = r.result.transaction(names); const all = names.map((s) => tx.objectStore(s).getAll()); tx.oncomplete = () => { const v = r.result.version; r.result.close(); ok(JSON.stringify([v, names, all.map((a) => a.result)])); }; }; }));
+    await tab('Settings'); assert.equal(await page.locator('#leaveout').count(), 0);
+    await t.imp({ ...SAMPLE, format: 3, meals: [{ id: 'm1', name: 'Usual lunch', price: 4, items: [{ name: 'Soup', calories: 200, protein: 5, carbs: 30, fat: 4 }], createdAt: 5, updatedAt: 5 }] }); await t.toast('6 added'); await tab('Today'); await has('920 of 2,000');
+    const before = await dump(); assert(before.includes('Usual lunch'));
+    t.edit = (_file, body) => body;
+    await page.evaluate(() => { window.oldPage = true; document.dispatchEvent(new Event('visibilitychange')); });
+    await page.waitForFunction(() => !window.oldPage); await has('920 of 2,000'); await page.getByText('Suggest a meal', { exact: true }).waitFor();
+    assert.equal(await dump(), before);
+  });
+}
+
 async function upgradeFromVersion5(t) {
   const { page, url, tab, has } = t;
   const V5 = 'bcf0f3e';
@@ -948,7 +1154,7 @@ async function scanning(t) {
   await check('scanned foods are in backups, and Open Food Facts is credited', async () => {
     await tab('Settings'); assert.equal(await page.getByRole('link', { name: 'Open Food Facts' }).getAttribute('href'), 'https://world.openfoodfacts.org'); await has('Open Database License');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
-    assert.equal(data.format, 3); assert.equal(data.scanned.length, 5); assert.equal(data.entries.length, 7);
+    assert.equal(data.format, 4); assert.equal(data.scanned.length, 5); assert.equal(data.entries.length, 7);
     await page.evaluate(() => new Promise((r) => { const q = indexedDB.open('calorie-tracker'); q.onsuccess = () => { const tx = q.result.transaction('scanned', 'readwrite'); tx.objectStore('scanned').clear(); tx.oncomplete = () => { q.result.close(); r(); }; }; }));
     await t.imp({ ...data, scanned: [...data.scanned, { id: 'x', name: 'Bad' }] }); await toast('5 added, 0 updated, 1 unreadable'); await byNumber('0055000198592'); await h1('Corner store soup');
   });
@@ -965,7 +1171,7 @@ async function iphone({ page, url, has }) {
   await Promise.all([
     files().catch(() => {}),
     part(browser, logging), part(browser, backups), part(browser, offlineAndUpdates), part(browser, install),
-    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, upgradeFromVersion5), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, templates), part(browser, calorieBar), part(browser, menus), part(browser, look), part(browser, labelNumbers), part(withCamera, scanning),
+    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, upgradeFromVersion5), part(browser, upgradeFromVersion10), part(browser, suggestLogic), part(browser, suggestScreens), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, templates), part(browser, calorieBar), part(browser, menus), part(browser, look), part(browser, labelNumbers), part(withCamera, scanning),
     part(browser, iphone, 'iPhone 13'),
   ]);
   await browser.close(); await withCamera.close(); fs.rmSync(films, { recursive: true });

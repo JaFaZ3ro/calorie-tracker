@@ -94,7 +94,7 @@ export const portionText = (portion, count) =>
   portion.grams ? `${count} ${portion.unit ?? 'g'}` : count === 1 ? portion.label : `${count} × ${portion.label}`;
 
 // "eggs" should also find "egg", and "tomatoes" find "tomato".
-const forms = (word) => (word.length < 4 || !word.endsWith('s') ? [word]
+export const forms = (word) => (word.length < 4 || !word.endsWith('s') ? [word]
   : [word, word.slice(0, -1), ...(word.endsWith('es') ? [word.slice(0, -2)] : []), ...(word.endsWith('ies') ? [`${word.slice(0, -3)}y`] : [])]);
 
 // Ready-to-eat foods are listed before powders and uncooked ones, unless those words were typed.
@@ -203,7 +203,7 @@ export function describeBuild(build, { byId, byKey }) {
 
 // data/restaurants.json is made by tools/build_restaurants.py from the restaurants' own numbers, never by hand.
 // Subway has its own builder above, because its PDF also covers menu items and footlongs.
-export const isShop = (id) => /^[a-z]+$/.test(id ?? '') && !['new', 'edit', 'item'].includes(id);
+export const isShop = (id) => /^[a-z]+$/.test(id ?? '') && !['new', 'edit', 'item', 'idea'].includes(id);
 let loadingShops;
 export function loadShops() {
   loadingShops ??= fetch('data/restaurants.json')

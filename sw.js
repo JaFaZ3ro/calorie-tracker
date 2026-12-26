@@ -8,7 +8,7 @@ const FILES = [
   'css/styles.css',
   'js/app.js',
   'js/db.js',
-  'js/foods.js',
+  'js/foods.js', 'js/suggest.js',
   'js/barcode.js',
   'lib/zxing/share.js',
   'lib/zxing/reader/index.js',
