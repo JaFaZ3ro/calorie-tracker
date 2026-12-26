@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 """Turns the restaurants' own nutrition files into data/restaurants.json. Run only when a restaurant publishes new numbers.
 
-  python3 -I tools/build_restaurants.py CHIPOTLE_PDF BARBURRITO_HTML BARBURRITO_JS PITAPIT_PDF DAY_READ data/restaurants.json
+  python3 -I tools/build_restaurants.py CHIPOTLE_PDF BARBURRITO_HTML BARBURRITO_JS PITAPIT_PDF DAY_READ DOMINOS_PDF data/restaurants.json
 
 Numbers are copied exactly as published. Anything unexpected stops the script; nothing is guessed. Needs pdftotext (poppler).
 Where they come from:
   Chipotle    chipotle.ca/content/dam/chipotle/menu/nutrition/CA-Nutrition-Facts-Paper-Menu-3-2025.pdf
   barBURRITO  barburrito.ca/nutrition-information and its js/nutrition-calculator.js (how much goes in each size)
   Pita Pit    the Nutritionals & Allergen Guide linked from pitapit.ca/nutrition
+  Domino's    the guide build_menus.py uses; read by dominos_guide.py
 Subway is not here: it is in data/foods.json, made by build_foods.py.
 """
-import hashlib, html, json, re, subprocess, sys
+import hashlib, html, json, os, re, subprocess, sys
 from html.parser import HTMLParser
 
-chipotle_pdf, bar_html, bar_js, pita_pdf, day_read, out = sys.argv[1:7]
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dominos_guide import build_your_own
+
+chipotle_pdf, bar_html, bar_js, pita_pdf, day_read, dominos_pdf, out = sys.argv[1:8]
 fail = lambda msg: sys.exit('STOPPED: ' + msg)
 num = lambda s: int(float(s)) if float(s).is_integer() else float(s)
 layout = lambda pdf: subprocess.run(['pdftotext', '-layout', pdf, '-'], capture_output=True, text=True, check=True).stdout
@@ -252,7 +256,9 @@ pitapit = {
     'sizes': [['small', 'Small pita', 'small pita'], ['large', 'Regular pita', 'regular pita'], ['xl', 'XL pita', 'XL pita'], ['smallbowl', 'Small bowl', 'small bowl'], ['largebowl', 'Large bowl', 'large bowl']],
     'groups': [['Pita', True]] + [[g, False] for g in list(GROUP.values())[1:]], 'notes': ['Chipotle crunch sauce is left out. Pita Pit’s guide lists 980 calories in half an ounce, which can’t be right.'], 'parts': parts,
 }
-data = [chipotle, barburrito, pitapit]
+# Domino's adds to the lists above. Sizes: [key, label, noun, size, crust, slices in a whole pizza, 1 if it counts in slices, how many to start on].
+# Groups can also be 'most' (one or none) or 'fixed' (comes with the size, not shown). A part's numbers can end with the ones to use when there are no toppings.
+data = [chipotle, barburrito, pitapit, build_your_own(dominos_pdf, fail, part)]
 for r in data:
     keys = [p[1] + '|' + p[0] for p in r['parts']]
     if len(set(keys)) != len(keys): fail(f"{r['name']} has two ingredients with the same name")

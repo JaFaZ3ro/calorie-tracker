@@ -2,7 +2,7 @@ import * as db from './db.js';
 import {
   loadFoods, searchFoods, portionsOf, amountOf, portionText,
   SIZES, PART_GROUPS, LEVELS, SALAD_BASE, WRAP_BREAD, ITALIAN, sizeOfMenu, partsIn, recipeParts, totalOfBuild, howMuch, describeBuild,
-  scannedFood, isShop, loadShops, helping, looksWrong, totalOfOrder, describeOrder,
+  scannedFood, isShop, loadShops, helping, looksWrong, eatenText, isAlone, totalOfOrder, describeOrder, plain,
 } from './foods.js';
 import { tidyCode, typedCode, startCamera, stopCamera, askOpenFoodFacts, isComplete, labelStart, fromLabel, scannedPortions } from './barcode.js';
 
@@ -281,7 +281,7 @@ async function foodScreen(entry, where) {
     const small = typed.toLowerCase();
     const eaten = past.filter((p) => p.name.toLowerCase().includes(small) && p.name.toLowerCase() !== small).slice(0, typed ? 3 : 5);
     const found = typed.length > 1 ? searchFoods([...scanned, ...(foods?.all ?? [])], typed) : [];
-    const places = typed.length > 1 ? shops.filter((s) => s.name.toLowerCase().startsWith(small) || small.startsWith(s.name.toLowerCase())) : [];
+    const places = typed.length > 1 ? shops.filter((s) => plain(typed) && (plain(s.name).startsWith(plain(typed)) || plain(typed).startsWith(plain(s.name)))) : [];
     const none = typed.length > 1 && foods && !found.length && !places.length;
     const left = found.length - look.shown;
     results.replaceChildren(...[
@@ -751,16 +751,26 @@ async function shopScreen(id, from) {
   const shop = (await loadShops()).find((s) => s.id === id);
   const { old } = from;
   if (!shop) return old ? goneScreen('That restaurant') : restaurantsScreen(from.where);
-  const order = old?.build ? structuredClone(old.build) : { shop: id, size: shop.sizes[0][0], parts: {} };
+  const order = old?.build ? structuredClone(old.build) : { shop: id, size: shop.first ?? shop.sizes[0][0], parts: Object.fromEntries((shop.usual ?? []).map((k) => [k, 1])) };
   if (!shop.sizes.some(([k]) => k === order.size) || Object.keys(order.parts).some((k) => !shop.byKey.get(k)?.sizes[order.size])) return goneScreen(shop.name);
 
   const partsOf = (group) => shop.parts.filter((p) => p.group === group && p.sizes[order.size]);
-  const pickOne = new Map(shop.groups); // group: true if exactly one is chosen, like the tortilla
+  const pickOne = new Map(shop.groups); // group: true if exactly one is chosen, like the tortilla; 'most' for one or none, like the sauce; 'fixed' if it comes with the size, like the crust
+  const must = (group) => pickOne.get(group) && pickOne.get(group) !== 'most';
+  const sizeNow = () => shop.sizes.find(([k]) => k === order.size);
+  // Pizzas: the number of slices eaten. Kept when the size changes, as far as it can be.
+  function setEaten(before) {
+    const [, , , , , all = 1, , usual] = sizeNow();
+    if (all === 1) delete order.eaten;
+    else order.eaten = !order.eaten || (before && order.eaten === before[7]) ? usual : before && order.eaten === before[5] ? all : Math.min(order.eaten, all);
+  }
   const chosenIn = (group) => partsOf(group).filter((p) => order.parts[p.key]);
-  const fillIn = () => { for (const [group, one] of shop.groups) if (one && partsOf(group).length && !chosenIn(group).length) order.parts[partsOf(group)[0].key] = 1; };
+  const fillIn = () => { for (const [group] of shop.groups) if (must(group) && partsOf(group).length && !chosenIn(group).length) order.parts[partsOf(group)[0].key] = 1; };
   let setAside = {}; // what the size just left had and this one can't, brought back when it can
   function setSize(size) {
+    const before = sizeNow();
     order.size = size;
+    setEaten(before);
     const all = { ...setAside, ...order.parts };
     setAside = {};
     order.parts = {};
@@ -769,7 +779,7 @@ async function shopScreen(id, from) {
       if (part.sizes[size] && !(pickOne.get(part.group) && chosenIn(part.group).length)) order.parts[key] = n; else setAside[key] = n;
     }
     fillIn();
-    const lost = Object.keys(setAside).map((k) => shop.byKey.get(k)).filter((p) => !pickOne.get(p.group)).map((p) => p.name);
+    const lost = Object.keys(setAside).map((k) => shop.byKey.get(k)).filter((p) => !must(p.group) && partsOf(p.group).length && !(pickOne.get(p.group) && sizeNow()[5] === 1) && !(pickOne.get(p.group) && chosenIn(p.group).length)).map((p) => p.name);
     if (lost.length) toast(`${shop.name} gives no numbers for this size of: ${lost.join(', ')}. Taken off.`);
     change();
   }
@@ -777,16 +787,36 @@ async function shopScreen(id, from) {
   const opened = new Set();
   const sizes = h('div', { class: 'pick', role: 'group', 'aria-label': 'What you’re having' });
   const groups = h('div', { class: 'groups' });
+  const amount = h('div', { class: 'eaten' });
   const sum = h('div', { class: 'sum', 'aria-live': 'polite' });
+  const choice = (label, on, choose) => h('button', { type: 'button', 'aria-pressed': String(on), onclick: choose }, label);
   function row(part) {
     const n = order.parts[part.key] ?? 0;
-    const detail = `${whole(helping(part, order.size).calories * (n || 1))} calories${looksWrong(part, order.size) ? '. This number looks wrong' : ''}`;
-    if (pickOne.get(part.group)) return pickRow(part, n > 0, detail, () => { for (const p of chosenIn(part.group)) delete order.parts[p.key]; order.parts[part.key] = 1; change(part.key); });
+    const detail = `${whole(helping(part, order.size, false, isAlone(order, shop)).calories * (n || 1))} calories${order.eaten ? (sizeNow()[6] ? ' a slice' : ` for 1/${sizeNow()[5]} of the pizza`) : ''}${looksWrong(part, order.size) ? '. This number looks wrong' : ''}`;
+    if (pickOne.get(part.group)) return pickRow(part, n > 0, detail, () => { for (const p of chosenIn(part.group)) delete order.parts[p.key]; if (!n || must(part.group)) order.parts[part.key] = 1; change(part.key); });
     return partRow(part, n, detail, (value) => { if (value) order.parts[part.key] = value; else delete order.parts[part.key]; change(part.key); });
   }
   function show(focusKey) {
-    sizes.replaceChildren(...shop.sizes.map(([k, label]) => h('button', { type: 'button', 'aria-pressed': String(order.size === k), onclick: () => setSize(k) }, label)));
-    groups.replaceChildren(...shop.groups.filter(([group]) => partsOf(group).length).map(([group]) => groupBox(opened, group, group,
+    const [, , , big, crust, all, sliced] = sizeNow();
+    if (big) { // pizzas: the size first, then the crusts it comes in
+      const crusts = shop.sizes.filter((s) => s[3] === big);
+      sizes.replaceChildren(
+        h('div', { class: 'pick', role: 'group', 'aria-label': 'Size' }, [...new Set(shop.sizes.map((s) => s[3]))].map((name) => choice(name, name === big, () => {
+          const same = shop.sizes.filter((s) => s[3] === name);
+          if (name !== big) setSize((same.find((s) => s[4] === crust) ?? same[0])[0]);
+        }))),
+        ...(crusts.length > 1 ? [h('div', { class: 'pick', role: 'group', 'aria-label': 'Crust' }, crusts.map((s) => choice(s[4], s[0] === order.size, () => setSize(s[0]))))] : []));
+    } else sizes.replaceChildren(...shop.sizes.map(([k, label]) => choice(label, order.size === k, () => setSize(k))));
+    amount.hidden = !order.eaten;
+    const eat = (by) => { order.eaten += by; change(); amount.querySelector(`[data-by="${by}"]`).focus({ preventScroll: true }); };
+    if (order.eaten) {
+      amount.replaceChildren(h('span', {}, h('b', {}, 'How much you ate'), h('span', { class: 'detail', 'aria-live': 'polite' }, eatenText(sizeNow(), order.eaten))),
+        h('div', { class: 'stepper' },
+          h('button', { type: 'button', 'data-by': -1, 'aria-label': sliced ? 'One slice less' : 'Less', disabled: order.eaten === 1, onclick: () => eat(-1) }, '−'),
+          h('button', { type: 'button', 'data-by': 1, 'aria-label': sliced ? 'One slice more' : 'More', disabled: order.eaten === all, onclick: () => eat(1) }, '+')));
+    }
+    rough.hidden = !shop.many || !order.eaten || shop.parts.filter((p) => p.group === shop.main && order.parts[p.key]).length < 2;
+    groups.replaceChildren(...shop.groups.filter(([group, one]) => one !== 'fixed' && partsOf(group).length).map(([group]) => groupBox(opened, group, group,
       chosenIn(group).map((p) => (order.parts[p.key] === 1 ? p.name : `${howMuch(order.parts[p.key]).toLowerCase()} ${p.name}`)).join('; ') || 'None', partsOf(group).map(row))));
     const t = totalOfOrder(order, shop);
     sum.replaceChildren(h('b', {}, `${whole(t.calories)} calories`), h('span', {}, macroLine(t)));
@@ -794,12 +824,15 @@ async function shopScreen(id, from) {
   }
   function change(focusKey) { dirty = true; show(focusKey); }
 
+  const rough = h('p', { class: 'soft rough' }, shop.many);
+  if (sizeNow()[3]) sizes.className = 'picks';
+  setEaten();
   fillIn();
   const form = orderForm({
     ...from,
     made: () => ({ ...describeOrder(order, shop), build: structuredClone(order) }),
-    anything: () => Object.keys(order.parts).some((k) => !pickOne.get(shop.byKey.get(k).group)),
-  }, sizes, groups, sum);
+    anything: () => Object.keys(order.parts).some((k) => !must(shop.byKey.get(k).group)),
+  }, shop.sizes[0][3] ? h('div', {}, sizes, amount) : sizes, h('div', {}, groups, rough), sum);
   show();
   return [
     h('div', { class: 'head' }, h('h1', { tabindex: -1 }, `Build Your ${shop.name}`)),
@@ -966,7 +999,7 @@ async function restaurantsScreen(where = 'meal') {
   return [
     h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Pick a Restaurant'), h('p', { class: 'soft' }, 'Then choose what goes in your order.')),
     h('ul', { class: 'list days' }, [SUBWAY, ...shops].map((r) => line(r.name, r.what, `#build/${r.id}/${where}`)),
-      places.map((place) => line(place, `${[...new Set(list.all.filter((f) => f.place === place && f.group !== 'Sauce').map((f) => f.group.toLowerCase()))].join(', ')}: pick from the menu`.replace(/^./, (c) => c.toUpperCase()),
+      places.map((place) => line(shops.some((s) => s.name === place) ? `${place} menu` : place, `${[...new Set(list.all.filter((f) => f.place === place && f.group !== 'Sauce').map((f) => f.group.toLowerCase()))].join(', ')}: pick from the menu`.replace(/^./, (c) => c.toUpperCase()),
         `#add/${where}`, () => { look.open = place; }))), // opens the search with its name typed in
   ];
 }
@@ -1145,7 +1178,8 @@ function cleanBuild(b) {
   if (!shop && b.menu !== null && !(typeof b.menu === 'string' && BUILD_KEY.test(b.menu))) return undefined;
   const parts = Object.entries(b.parts);
   if (parts.length > 60 || !parts.every(([k, n]) => BUILD_KEY.test(k) && LEVELS.includes(n))) return undefined;
-  return { ...(shop ? { shop: b.shop, size: b.size } : { size: b.size, menu: b.menu }), parts: Object.fromEntries(parts) };
+  const eaten = shop && Number.isInteger(b.eaten) && b.eaten > 0 && b.eaten <= 20 && { eaten: b.eaten }; // slices of a pizza
+  return { ...(shop ? { shop: b.shop, size: b.size, ...eaten } : { size: b.size, menu: b.menu }), parts: Object.fromEntries(parts) };
 }
 const cleanTime = (n) => (Number.isFinite(n) && n > 0 ? Math.min(n, Date.now()) : 1);
 function cleanEntry(e) {

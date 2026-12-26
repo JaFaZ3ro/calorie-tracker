@@ -240,6 +240,13 @@ section a { color: var(--link); font-weight: 600; }
 
 /* Build an order */
 .pick { display: flex; flex-wrap: wrap; gap: .5rem; }
+.picks { display: grid; gap: .75rem; }
+.eaten { display: flex; align-items: center; gap: .75rem; margin-top: 1rem; }
+.eaten > span { min-width: 0; }
+.eaten b, .eaten .detail { display: block; }
+.eaten[hidden], .rough[hidden] { display: none; }
+.eaten .stepper { gap: .5rem; }
+.rough { margin-top: .75rem; font-size: .9375rem; font-weight: 400; }
 .pick button {
   flex: 1 1 auto; min-height: 2.75rem; padding: .25rem .75rem; border: 1.5px solid var(--edge); border-radius: .625rem;
   font: inherit; font-size: .9375rem; font-weight: 600; color: var(--ink); background: none; cursor: pointer;

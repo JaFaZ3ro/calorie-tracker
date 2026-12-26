@@ -608,6 +608,39 @@ async function otherRestaurants(t) {
     b.meals[0].id = 'again'; b.meals[0].name = 'Gyro again'; await t.imp(b); await toast('1 added');
     await tab('Saved Meals'); await page.getByText('Gyro again').first().click(); await page.locator('.items').waitFor(); await page.getByText('Change ingredients').click(); await sum('1,170 calories');
   });
+  // Added up by hand from pages 2 to 14 and 19 of Domino's Canada guide.
+  const eaten = (text) => page.locator('.eaten', { hasText: text }).waitFor();
+  await check('Domino’s: a pizza by size, crust and slices, changed after logging', async () => {
+    const pressed = () => page.locator('.picks [aria-pressed=true]').allInnerTexts();
+    const row = (name) => page.locator('details[open] li').filter({ has: page.getByText(name, { exact: true }) });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await tab('Add Food'); await page.locator('[name=name]').fill('dominos'); await page.getByText('Build a Domino’s order').click(); await h1('Build Your Domino’s');
+    assert.deepEqual(await pressed(), ['Medium', 'Hand tossed']); await eaten('1 of 8 slices'); await sum('200 calories'); // 110 + 10 + 80
+    await press('Pan'); await sum('285 calories'); // cheese alone: 190 + 5 + 90
+    await open('Toppings'); await part('Pepperoni'); await sum('305 calories'); await sum('12'); await sum('28'); await sum('15.5'); // less cheese under a topping: 190 + 5 + 80 + 30
+    assert.equal(await page.locator('.rough').isVisible(), false); await part('Ham'); await sum('315 calories'); await page.locator('.rough').waitFor(); await noSideways(); await shot('32-dominos-build');
+    await press('One slice more'); await sum('630 calories'); await eaten('2 of 8 slices'); await open('Cheese'); await part('Extra cheese'); await sum('650 calories'); await part('Extra cheese'); await sum('470 calories'); await part('Regular cheese'); await sum('630 calories');
+    await press('Add food'); await h1('Today'); await page.locator('.list').getByText('Domino’s medium pan pizza: Pepperoni + Ham').click(); await has('Medium pan pizza, 2 of 8 slices: Pan crust; Pizza sauce; Regular cheese; Pepperoni; Ham'); await has('Source: Domino’s Canada nutrition guide, August 2026');
+    await page.getByText('Change ingredients').click(); await sum('630 calories'); await eaten('2 of 8 slices'); await open('Toppings'); await row('Ham').locator('.part').click(); await sum('610 calories'); await press('Save changes'); await h1('Today'); await has('610');
+  });
+  await check('Domino’s: other sizes, thin crust, pasta, left out numbers and backups', async () => {
+    await start('Domino’s', 'Build Your Domino’s'); await press('Personal'); await eaten('Whole pizza (4 slices)'); await sum('510 calories'); // (180 + 5 + 70) for 2 slices
+    await press('Small'); await eaten('1 of 6 slices'); await press('Gluten free'); await sum('143 calories'); // (130 + 15 + 140) for 2 slices
+    await press('Medium'); await press('Thin'); await eaten('1/4 of the pizza'); await sum('325 calories'); await press('More'); await eaten('2/4 of the pizza'); await sum('650 calories'); await shot('33-dominos-thin'); await press('Less');
+    await press('Stuffed'); await toast('no numbers for this size of: Pizza sauce'); await sum('320 calories'); await press('Hand tossed'); await sum('200 calories');
+    await open('Toppings'); await part('Chicken'); await press('Extra large'); await toast('no numbers for this size of: Chicken'); await press('New York style'); await sum('400 calories'); // 210 + 20 + 130 + 40
+    await press('Pasta'); assert.equal(await page.locator('.toast', { hasText: 'Pizza sauce' }).count(), 0); assert.equal(await page.locator('.eaten').isVisible(), false); await open('Sauce'); await part('Alfredo sauce'); await sum('570 calories'); // 250 + 250 + 70
+    await press('Medium'); await press('New York style'); for (let i = 0; i < 5; i++) await press('One slice more'); await eaten('Whole pizza (6 slices)'); assert(await page.getByRole('button', { name: 'One slice more' }).isDisabled());
+    await sum('1,470 calories'); // alfredo stays: (120 + 30 + 70 + 25) x 6
+    await page.setViewportSize({ width: 320, height: 568 }); await noSideways(); await t.noCuts('Domino’s'); await shot('34-dominos-small');
+    await press('Add to meal'); await h1('Create a Meal'); await has('Total: 1,470 calories'); await page.locator('[name=name]').fill('Pizza night'); await press('Save meal'); await h1('Saved Meals');
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]);
+    const b = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); const meal = b.meals.find((m) => m.name === 'Pizza night'); assert.equal(meal.items[0].build.eaten, 6);
+    b.meals = [{ ...meal, id: 'pizza2', name: 'Pizza again' }]; await t.imp(b); await toast('1 added');
+    await tab('Saved Meals'); await page.getByText('Pizza again').first().click(); await page.locator('.items').waitFor(); await page.getByText('Change ingredients').click(); await sum('1,470 calories'); await eaten('Whole pizza (6 slices)');
+    const shop = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/restaurants.json'), 'utf8')).find((x) => x.id === 'dominos'); const has13 = (n) => 'xlhand' in shop.parts.find((q) => q[0] === n)[2];
+    assert.deepEqual(['Ham', 'Tomatoes', 'Donair meat', 'Pepperoni', 'Bacon'].map(has13), [false, false, false, true, true]); // printed beside the wrong numbers
+  });
 }
 
 // Finished items from a restaurant's menu. Numbers are from page 16, 17, 19 and 20 of Domino's Canada guide.
@@ -639,7 +672,7 @@ async function menus(t) {
   });
   await check('Domino’s: goes into a meal from Pick a Restaurant', async () => {
     await tab('Saved Meals'); await press('Create a meal'); await page.getByText('Build from a restaurant').click(); await h1('Pick a Restaurant'); await shot('30-restaurants');
-    await page.locator('.list').getByText('Domino’s', { exact: true }).click(); await h1('Add to Meal'); assert.equal(await page.locator('[name=name]').inputValue(), 'Domino’s');
+    await page.locator('.list').getByText('Domino’s menu', { exact: true }).click(); await h1('Add to Meal'); assert.equal(await page.locator('[name=name]').inputValue(), 'Domino’s');
     await page.locator('.results li').first().click(); await press('Add to meal'); await h1('Create a Meal'); await has('Domino’s');
     await tab('Add Food'); assert.equal(await page.locator('[name=name]').inputValue(), ''); // the name is only typed in once
   });

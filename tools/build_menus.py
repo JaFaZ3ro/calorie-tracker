@@ -10,64 +10,21 @@ Where they come from:
   JJ Bean     cdn.shopify.com/s/files/1/0013/3696/7281/files/JJ_BEAN_NUTRITIONAL_INFORMATION_MASTER_-_2026-11-02.pdf
               (jjbeancoffee.com has a robot check, so ask the owner for the link to a newer one)
 """
-import html, json, re, statistics, subprocess, sys
+import html, json, os, re, statistics, subprocess, sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from dominos_guide import open_guide
 
 dominos_pdf, jjbean_pdf, out = sys.argv[1:4]
 fail = lambda msg: sys.exit('STOPPED: ' + msg)
 num = lambda s: int(float(s)) if float(s).is_integer() else float(s)
-NUMBER = re.compile(r'\d+(?:\.\d+)?')
-run = lambda *a: subprocess.run(['pdftotext', *a, dominos_pdf, '-'], capture_output=True, text=True, check=True).stdout
-if 'August 2026' not in run('-l', '1', '-layout'): fail('this is not the August 2026 Domino’s Canada guide; read the new one, then update the date here')
+run, read = open_guide(dominos_pdf, fail)
 
 def odd(cal, protein, carbs, fat):
     """True when a published row can't be right: its calories are far from what its protein, carbs and fat give."""
     worked = protein * 4 + carbs * 4 + fat * 9
     gap, most = abs(cal - worked), max(cal, worked)
     return (gap > 30 and gap > 0.3 * most) or (gap > 100 and gap > 0.2 * most)
-
-def read(page):
-    """Rows of a page as [height, text left of the numbers, {column: number}], and all text as (height, words)."""
-    words = []
-    for m in re.finditer(r'<word xMin="([\d.]+)" yMin="([\d.]+)" xMax="([\d.]+)" yMax="([\d.]+)">(.*?)</word>', run('-f', str(page), '-l', str(page), '-bbox')):
-        x0, y0, x1, y1 = map(float, m.groups()[:4])
-        words.append(((y0 + y1) / 2, x0, (x0 + x1) / 2, html.unescape(m.group(5))))
-    words = [w for w in words if w[3] != 'ml']  # ketchup is given in ml
-    lines = []
-    for w in sorted(words):
-        if lines and w[0] - lines[-1][0][0] < 2.5: lines[-1].append(w)
-        else: lines.append([w])
-    lines = [sorted(l, key=lambda w: w[1]) for l in lines]
-    # Columns: weight, calories, (calories from fat), fat, saturated, trans, cholesterol, sodium, carbs, fibre, sugar, protein
-    def tail(line):
-        n = 0
-        while n < min(len(line), 12) and NUMBER.fullmatch(line[-1 - n][3]): n += 1
-        return line[len(line) - n:]
-    full = [[w[2] for w in tail(l)] for l in lines if len(tail(l)) == 12]
-    if page == 20: columns = None  # this page has no "calories from fat" column
-    elif not full: fail(f'page {page} has no complete rows')
-    else: columns = [statistics.median(c) for c in zip(*full)]
-    rows, texts = [], []
-    for l in lines:
-        values = tail(l)
-        if len(values) < 11:
-            texts.append((l[0][0], l)); continue
-        if len(values) == 12:
-            got = [w[3] for w in values]
-            if columns is None: values, got = values[1:], got[1:]
-        if len(values) == 12: row = [got[i] for i in (0, 1, 11, 8, 3)]
-        else:
-            if columns:  # the empty one must be "calories from fat"
-                rest = columns[:2] + columns[3:]
-                if any(abs(w[2] - c) > 6 for w, c in zip(values, rest)): fail(f'columns moved on page {page}: {[w[3] for w in values]}')
-            row = [values[i][3] for i in (0, 1, 10, 7, 2)]
-        before = [w for w in l if w not in values]
-        rows.append([sum(w[0] for w in values) / len(values), tuple(num(v) for v in row)])
-        texts.append((rows[-1][0], before))
-    # A second reading of the page must find the same rows.
-    again = [m.group(1).split() for m in (re.search(r'((?:\d+(?:\.\d+)?\s+){10,11}\d+(?:\.\d+)?)\s*$', line) for line in run('-f', str(page), '-l', str(page), '-layout').splitlines()) if m]
-    if len(again) != len(rows) or sorted(float(r[1][2]) for r in rows) != sorted(float(a[-1]) for a in again) or sorted(float(r[1][3]) for r in rows) != sorted(float(a[-4]) for a in again):
-        fail(f'the two readings of page {page} disagree: {len(rows)} and {len(again)} rows')
-    return rows, [(y, ' '.join(w[3] for w in l), l) for y, l in texts]
 
 FOODS = []  # [name, group, [[portion, times], ...], how the numbers are published, grams, calories, protein, carbs, fat, 1 if limited, 1 if odd]
 seen = {}
