@@ -12,6 +12,7 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - Settings has six colour choices, kept on the phone (setting `theme`), not in backups.
 - Every screen above the five main ones has a back arrow at the top left (`up` in `draw()`). It goes back at once and never asks, even with unsaved changes: the owner wants it that way.
 - Add Food and Add to Meal have "Scan a barcode" (`#scan`). A scanned food opens on the usual portion screen; if it isn't found or has gaps, the label screen (`#label`) says so and asks for the numbers.
+- Today has "Suggest a meal" (`#suggest` for the choices, `#ideas`, then `#idea`, or `#build/idea` for a restaurant order). It picks from the 30 home-made meals, Saved Meals and the restaurants to fit what is left today. Saved Meals can be marked takeaway or home-made (`kind`); unmarked ones show under either. Settings has the restaurants to leave out and the Never suggest list.
 - No accounts, no server, no tracking. The only thing ever sent is a barcode number to Open Food Facts, when the owner scans one.
 
 ## Hard rules
@@ -19,7 +20,7 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - GitHub Pages serves the root of `main` at `/calorie-tracker/`. Use relative links only (`css/styles.css`, never `/css/styles.css`). Keep `.nojekyll`.
 - **Raise `VERSION` in `sw.js` by 1 with every change to the app**, or phones will not get it. List any new app file in `FILES` there too.
 - **Never lose saved food.** It lives in IndexedDB (`js/db.js`), database `calorie-tracker`. Do not rename the database or its stores. To change its shape, raise `DB_VERSION` and add a new step to `upgrade()`; never edit or remove an old step, and never clear data.
-- Old backups must always import. If the backup format changes, raise `format` and keep reading older ones (now format 3: 2 added saved meals and sources, 3 added scanned foods). Import merges, newest item wins, and removes nothing.
+- Old backups must always import. If the backup format changes, raise `format` and keep reading older ones (now format 4: 2 added saved meals and sources, 3 added scanned foods, 4 added `leaveOut` and `kind` on saved meals). Import merges, newest item wins, and removes nothing.
 - Other sites share this `github.io` address, so only touch caches starting with `calorie-tracker-v`, and never clear all storage.
 - An update must not reload the page while something typed is unsaved (`dirty` in `js/app.js`).
 - Put text on the page with the `h()` helper, never `innerHTML`.
@@ -53,6 +54,17 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - A logged or saved Subway order keeps its choices in `build` (`{ size, menu, parts }`, using ingredient names as keys; the other restaurants use `{ shop, size, parts }`, plus `menu` if it started from a menu item, with `aside` for its ingredients the chosen size has no number for, plus `eaten` for pizza slices) so it can be changed later. Backups must carry it.
 - Logged food and saved meals keep their own copy of the numbers, so a new list never changes the past.
 
+## Suggest a meal rules
+- All of it runs on the phone, in `js/suggest.js`. No AI, nothing sent.
+- The home-made meals are in `data/meals.json`, made only by `tools/build_meals.py`. It holds foods and amounts, never nutrition: the app adds that up from `foods.json`. Show the owner the list again before changing it. Times are rough and the screen says so.
+- A day is breakfast 25%, lunch 30%, dinner 35%, snack 10%. What is left is shared across this meal and the later ones; meals already passed don't count, eaten or skipped. The meal comes from the clock: before 11, 11 to 3, 3 to 9, after 9.
+- Order of importance: protein, then not going over the calories, then carbs and fat. When nothing fits, show the closest and what is off. At or over the calories, say so once, without nagging, and show the lightest.
+- Never guess: an idea with a missing number, or an ingredient marked "This number looks wrong", is left out. That is why the barBURRITO orders have no beans.
+- A takeaway order gets at most two simple changes (double the meat, leave one thing off), always written on the idea. It keeps its `build`, so it can be changed later.
+- Home-made amounts go from about half to one and a half, in steps a person can measure (whole eggs, 5 g, 10 g).
+- Quick, Easy and Whole foods are only known for the home-made meals, so restaurants ignore the first two and Whole foods leaves them out. Saved Meals can't be checked, so they are left out unless marked as takeaway.
+- Never suggest (setting `leaveOut`: `{ closed, never, updatedAt }`) matches whole words in names and ingredients. The six quick buttons use the word lists in `js/suggest.js`; where a restaurant doesn't list the contents, dairy, eggs and gluten are taken to be in it. It must always say it can't be relied on for allergies. Importing keeps every word from both sides and never removes one.
+
 ## Look and feel
 - The owner asked for light, streamlined and clear, after finding the first design big and blocky. Main buttons are 48px high, everything tappable at least 44px. Text is 16px, small text 14px, tab names 12px. Boxes you type in stay at 16px or more, or iPhones zoom in.
 - **Never cut words off.** Long names wrap; no `text-overflow`. The tests look for this on a small phone.
@@ -66,9 +78,9 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - Plain sentence-case wording. The font is Schibsted Grotesk, stored in `fonts/`.
 
 ## Testing
-- Run `node tests/test.cjs` before every commit (needs Playwright with Chromium). Add a folder name to save screenshots: `node tests/test.cjs /tmp/shots`. Look at them after visual changes.
-- It runs at phone size under `/calorie-tracker/` and covers offline use, updates, backups, the food list, the Subway builder, the other restaurants, Domino's and JJ Bean, the back arrow, saved meals, the scanner (with a pretend camera), the colours, words being cut off, and updating from versions 1 and 5 with food already logged. Keep its parts independent so they run side by side.
+- Run `node tests/test.cjs` before every commit (needs Playwright with Chromium). Add a folder name to save screenshots: `node tests/test.cjs /tmp/shots`. While working, add part names to run only those: `node tests/test.cjs /tmp/shots suggestLogic,suggestScreens`. Look at them after visual changes.
+- It runs at phone size under `/calorie-tracker/` and covers offline use, updates, backups, the food list, the Subway builder, the other restaurants, Domino's and JJ Bean, the back arrow, saved meals, the scanner (with a pretend camera), the colours, words being cut off, and Suggest a meal, and updating from versions 1, 5 and 10 with food already logged. Keep its parts independent so they run side by side.
 - It uses Chromium only. iPhone behaviour (share sheet for export, Home Screen install, the camera) has to be checked on a real phone.
 
 ## Files
-- `index.html` page frame and tabs; `js/app.js` screens; `js/foods.js` food list search and portions; `tools/` makes the food list, its names and starting amounts; `js/barcode.js` camera and Open Food Facts; `lib/zxing` barcode reader; `js/db.js` saved data; `data/foods.json` the food list; `data/restaurants.json` the other restaurants; `data/menus.json` finished menu items; `sw.js` offline and updates; `manifest.webmanifest` and `icons/` install details.
+- `index.html` page frame and tabs; `js/app.js` screens; `js/foods.js` food list search and portions; `tools/` makes the food list, its names and starting amounts; `js/suggest.js` picking meal ideas; `js/barcode.js` camera and Open Food Facts; `lib/zxing` barcode reader; `js/db.js` saved data; `data/foods.json` the food list; `data/restaurants.json` the other restaurants; `data/menus.json` finished menu items; `data/meals.json` home-made meals to suggest; `sw.js` offline and updates; `manifest.webmanifest` and `icons/` install details.
