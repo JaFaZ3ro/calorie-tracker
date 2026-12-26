@@ -217,31 +217,44 @@ export function loadShops() {
 }
 
 // What one regular helping of an ingredient adds, in the size being made. sharing: another kind of beans is in there too.
-export function helping(part, size, sharing = false) {
-  const [times, calories, protein, carbs, fat] = part.sizes[size].map((n, i) => (i === 0 && sharing ? n / 2 : n));
+// alone: nothing else is on the pizza, so more cheese goes on.
+export function helping(part, size, sharing = false, alone = false) {
+  const numbers = part.sizes[size];
+  const times = sharing ? numbers[0] / 2 : numbers[0];
+  const [calories, protein, carbs, fat] = (alone && numbers[6]) || numbers.slice(1, 5);
   return { calories: calories * times, protein: protein * times, carbs: carbs * times, fat: fat * times };
 }
 export const looksWrong = (part, size) => part.sizes[size][5] === 1; // the restaurant's own number can't be right
 
-// order = { shop, size, parts: { ingredient key: how much } }
+// How much of a pizza was eaten, in its slices. Thin crust is counted in parts of the pizza, as the guide does.
+export function eatenText(size, n) {
+  const [, , , , , whole, sliced] = size;
+  if (n === whole) return `Whole pizza${sliced ? ` (${whole} slices)` : ''}`;
+  return sliced ? `${n} of ${whole} slices` : `${n}/${whole} of the pizza`;
+}
+export const isAlone = (order, shop) => !Object.keys(order.parts).some((k) => shop.byKey.get(k).group === shop.main);
+
+// order = { shop, size, parts: { ingredient key: how much }, eaten: slices, only for a pizza }
 export function totalOfOrder(order, shop) {
   const [shared = [], sizes = []] = shop.share ?? [];
   const sharing = sizes.includes(order.size) && shared.every((k) => order.parts[k]);
   const out = { calories: 0, protein: 0, carbs: 0, fat: 0 };
   for (const [key, n] of Object.entries(order.parts)) {
-    const one = helping(shop.byKey.get(key), order.size, sharing && shared.includes(key));
-    for (const k of Object.keys(out)) out[k] += one[k] * n;
+    const one = helping(shop.byKey.get(key), order.size, sharing && shared.includes(key), isAlone(order, shop));
+    for (const k of Object.keys(out)) out[k] += one[k] * n * (order.eaten ?? 1);
   }
   return { calories: Math.round(out.calories), protein: tidy(out.protein), carbs: tidy(out.carbs), fat: tidy(out.fat) };
 }
 
 export function describeOrder(order, shop) {
-  const [, label, noun] = shop.sizes.find(([k]) => k === order.size);
+  const size = shop.sizes.find(([k]) => k === order.size);
+  const [, label, noun] = size;
   const chosen = shop.parts.filter((p) => order.parts[p.key]);
-  const mains = chosen.filter((p) => p.group === 'Protein').map((p) => p.name);
+  const main = shop.main ?? 'Protein';
+  const mains = chosen.filter((p) => p.group === main).map((p) => p.name);
   return {
-    name: `${shop.name} ${noun}: ${mains.join(' + ') || 'no protein'}`,
-    portion: `${label}: ${chosen.map((p) => (order.parts[p.key] === 1 ? p.name : `${howMuch(order.parts[p.key]).toLowerCase()} ${p.name}`)).join('; ')}`,
+    name: `${shop.name} ${noun}: ${mains.slice(0, 4).join(' + ') || `no ${main.toLowerCase()}`}${mains.length > 4 ? ` + ${mains.length - 4} more` : ''}`,
+    portion: `${label}${order.eaten ? `, ${eatenText(size, order.eaten).replace(/^W/, 'w')}` : ''}: ${chosen.map((p) => (order.parts[p.key] === 1 ? p.name : `${howMuch(order.parts[p.key]).toLowerCase()} ${p.name}`)).join('; ')}`,
     source: `${shop.source}, added up from the ingredients you chose`,
     ...totalOfOrder(order, shop),
   };
