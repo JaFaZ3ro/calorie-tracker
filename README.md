@@ -1,1 +1,10 @@
-# calorie-tracker
+# Calorie Tracker
+
+A simple calorie tracker for your phone's Home Screen. It works offline, and your food is saved only on your phone.
+
+Open it at https://jafaz3ro.github.io/calorie-tracker/
+
+**iPhone:** open the link in Safari, tap Share, then Add to Home Screen.
+**Android:** open the link in Chrome, tap the ⋮ menu, then Add to Home screen or Install app.
+
+Use Settings, Export Backup now and then. If you delete the app or lose the phone, that file is the only way to get your food history back.
