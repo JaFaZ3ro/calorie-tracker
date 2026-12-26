@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turns the restaurants' own nutrition files into data/restaurants.json. Run only when a restaurant publishes new numbers.
 
-  python3 -I tools/build_restaurants.py CHIPOTLE_PDF BARBURRITO_HTML BARBURRITO_JS PITAPIT_PDF DAY_READ DOMINOS_PDF data/restaurants.json
+  python3 -I tools/build_restaurants.py CHIPOTLE_PDF BARBURRITO_HTML BARBURRITO_JS PITAPIT_PDF DAY_READ DOMINOS_PDF data/menus.json CHIPOTLE_MEALS_HTML PITAPIT_MEALS_HTML data/restaurants.json
 
 Numbers are copied exactly as published. Anything unexpected stops the script; nothing is guessed. Needs pdftotext (poppler).
 Where they come from:
@@ -9,6 +9,7 @@ Where they come from:
   barBURRITO  barburrito.ca/nutrition-information and its js/nutrition-calculator.js (how much goes in each size)
   Pita Pit    the Nutritionals & Allergen Guide linked from pitapit.ca/nutrition
   Domino's    the guide build_menus.py uses; read by dominos_guide.py
+  Menu items to start from: see menu_templates.py. Run build_menus.py first if the Domino's guide is new.
 Subway is not here: it is in data/foods.json, made by build_foods.py.
 """
 import hashlib, html, json, os, re, subprocess, sys
@@ -16,8 +17,9 @@ from html.parser import HTMLParser
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dominos_guide import build_your_own
+import menu_templates
 
-chipotle_pdf, bar_html, bar_js, pita_pdf, day_read, dominos_pdf, out = sys.argv[1:8]
+chipotle_pdf, bar_html, bar_js, pita_pdf, day_read, dominos_pdf, menus_json, chipotle_meals, pita_meals, out = sys.argv[1:11]
 fail = lambda msg: sys.exit('STOPPED: ' + msg)
 num = lambda s: int(float(s)) if float(s).is_integer() else float(s)
 layout = lambda pdf: subprocess.run(['pdftotext', '-layout', pdf, '-'], capture_output=True, text=True, check=True).stdout
@@ -258,13 +260,23 @@ pitapit = {
 }
 # Domino's adds to the lists above. Sizes: [key, label, noun, size, crust, slices in a whole pizza, 1 if it counts in slices, how many to start on].
 # Groups can also be 'most' (one or none) or 'fixed' (comes with the size, not shown). A part's numbers can end with the ones to use when there are no toppings.
-data = [chipotle, barburrito, pitapit, build_your_own(dominos_pdf, fail, part)]
+dominos = build_your_own(dominos_pdf, fail, part)
+chipotle['menu'] = menu_templates.chipotle(chipotle_meals, chipotle, fail)
+pitapit['menu'] = menu_templates.pitapit(pita_meals, pita_pdf, pitapit, fail)
+dominos['menu'] = menu_templates.dominos(dominos_pdf, menus_json, dominos, fail)
+guide = re.sub(r'\s+', ' ', layout(pita_pdf))
+if not all(re.search(size + ' ' + row + ' ', guide) for size, row in (('Small', '660 50 8'), ('Large', '1320 100 16'))): fail('Pita Pit changed its Chicken Bruschetta rice bowl; see if the note about it still holds')
+pitapit['notes'].append('Chicken Bruschetta as a rice bowl: Pita Pit’s guide prints 660 calories for a small and 1,320 for a large. That is more than its salad and its rice together (510 and 1,030), which is what the app adds up.')
+barburrito['notes'].append('barBURRITO doesn’t publish what goes in its menu items, so there are none to start from. If you have a usual order, build it once and tap Save as a meal.')
+data = [chipotle, barburrito, pitapit, dominos]
 for r in data:
     keys = [p[1] + '|' + p[0] for p in r['parts']]
     if len(set(keys)) != len(keys): fail(f"{r['name']} has two ingredients with the same name")
     sizes = [s[0] for s in r['sizes']]
     if any(set(p[2]) - set(sizes) or not p[2] for p in r['parts']): fail(f"{r['name']} has an ingredient without a size")
     if {p[1] for p in r['parts']} != {g for g, _ in r['groups']}: fail(f"{r['name']} groups do not match its ingredients")
+    for t in r.get('menu', []):
+        if any((k if isinstance(k, str) else k[0]) not in keys for k in t[3]) or t[2] not in sizes: fail(f"{r['name']}: {t[0]} has an unknown ingredient")
 with open(out, 'w', encoding='utf-8') as f: json.dump(data, f, ensure_ascii=False, separators=(',', ':'))
 for r in data:
     print(f"{r['name']}: {len(r['parts'])} ingredients. Published numbers that can't be right: " + (', '.join(sorted({p[0] for p in r['parts'] if any(v[5] for v in p[2].values())})) or 'none'))
