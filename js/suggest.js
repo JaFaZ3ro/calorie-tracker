@@ -29,27 +29,71 @@ export function shareOut(targets, eaten, meal, now = meal) {
   return { left, share };
 }
 
+// What the meal is for. Each one but the first asks one thing: at least, or at most, this part of the calories.
+export const FOCUS = {
+  day: null,
+  protein: { of: 'protein', least: 0.3 }, carbs: { of: 'carbs', least: 0.55 },
+  lowcarb: { of: 'carbs', most: 0.25 }, lowfat: { of: 'fat', most: 0.2 },
+};
+const PER = { protein: 4, carbs: 4, fat: 9 };
+
+export const CALORIE_RANGE = [200, 1000]; // the ends of the slider
+// Where the calories start before the owner changes them: this meal's part of what is left, to the nearest 50.
+export function startCalories(targets, eaten, now) {
+  const { left, share } = shareOut(targets, eaten, now);
+  const [least, most] = CALORIE_RANGE;
+  return left.calories <= 0 ? least : Math.min(most, Math.max(least, Math.round(share.calories / 50) * 50));
+}
+
+// What a meal of this many calories should be. Protein, carbs and fat follow what is left today.
+// Calories past what is left follow the day's targets instead. Protein never gets more than 45% of the meal, so it stays possible.
+export function aimFor(calories, focus, targets, eaten) {
+  const left = Object.fromEntries(KEYS.map((k) => [k, targets[k] == null ? null : tidy(targets[k] - eaten[k])]));
+  const room = Math.max(0, left.calories);
+  const aim = { calories, focus };
+  for (const k of ['protein', 'carbs', 'fat']) {
+    aim[k] = left[k] == null ? null : Math.max(0, left[k]) * (room ? Math.min(1, calories / room) : 1) + Math.max(0, calories - room) * targets[k] / targets.calories;
+  }
+  if (aim.protein != null) aim.protein = Math.min(aim.protein, calories * 0.45 / 4);
+  if (aim.carbs != null && aim.fat != null) {
+    const rest = calories - (aim.protein ?? 0) * 4;
+    const asked = aim.carbs * 4 + aim.fat * 9;
+    if (asked > rest) { aim.carbs *= rest / asked; aim.fat *= rest / asked; }
+  }
+  const want = FOCUS[focus];
+  if (want) aim.want = { k: want.of, least: want.least != null, part: want.least ?? want.most, grams: calories * (want.least ?? want.most) / PER[want.of] };
+  return { left, share: aim };
+}
+// Checked against the calories asked for and the meal's own, so a bigger or smaller meal is still what it says.
+const missed = (n, { k, least, part, grams }) => { const own = n.calories * part / PER[k]; return Math.max(0, least ? Math.max(grams, own) - n[k] : n[k] - Math.min(grams, own)); };
+
 // How far a meal is from its share: 0 is perfect. Everything is in calories, so grams of protein, carbs and fat can be compared.
 // Protein counts most, then going over on calories, then being close on carbs and fat.
+// With a focus, such as high carb, that comes first, then the calories, then some protein. The rest is free.
 export function distance(n, share) {
   const short = share.protein == null ? 0 : Math.max(0, share.protein - n.protein) * 4;
   const over = Math.max(0, n.calories - share.calories);
+  const below = Math.max(0, share.calories - n.calories);
+  const size = Math.max(150, share.calories);
+  if (share.want) return (4 * missed(n, share.want) * PER[share.want.k] + 3 * over + 2 * below + (share.want.k === 'protein' ? 0 : short)) / size;
   const away = (k, per) => (share[k] == null ? 0 : Math.abs(n[k] - share[k]) * per);
-  const under = share.carbs == null || share.fat == null ? Math.max(0, share.calories - n.calories) : 0; // else carbs and fat already say so
-  return (4 * short + 3 * over + away('carbs', 4) + away('fat', 9) + under) / Math.max(150, share.calories);
+  const under = share.focus || share.carbs == null || share.fat == null ? below : 0; // else carbs and fat already say so
+  return (4 * short + 3 * over + away('carbs', 4) + away('fat', 9) + under) / size;
 }
 
 // What is off by enough to mention. An idea with nothing off fits well.
 export function whatIsOff(n, share) {
   const off = [];
   const gap = (k) => n[k] - share[k];
-  if (share.protein != null && -gap('protein') > Math.max(5, share.protein * 0.15)) off.push(`${Math.round(-gap('protein'))} g short on protein`);
+  const { want } = share;
+  if (want && missed(n, want) >= 0.5) off.push(`${Math.round(missed(n, want))} g ${want.least ? 'short' : 'over'} on ${want.k}`);
+  if (!want && share.protein != null && -gap('protein') > Math.max(5, share.protein * 0.15)) off.push(`${Math.round(-gap('protein'))} g short on protein`);
   if (gap('calories') > Math.max(25, share.calories * 0.05)) off.push(`${Math.round(gap('calories')).toLocaleString()} calories over`);
-  for (const [k, least] of [['carbs', 12], ['fat', 6]]) {
+  for (const [k, least] of want ? [] : [['carbs', 12], ['fat', 6]]) {
     if (share[k] == null) continue;
     if (Math.abs(gap(k)) > Math.max(least, share[k] * 0.25)) off.push(`${Math.round(Math.abs(gap(k)))} g ${gap(k) > 0 ? 'over' : 'short'} on ${k}`);
   }
-  if (-gap('calories') > Math.max(120, share.calories * 0.25)) off.push(`${Math.round(-gap('calories')).toLocaleString()} calories under`);
+  if (-gap('calories') > (share.focus ? Math.max(50, share.calories * 0.1) : Math.max(120, share.calories * 0.25))) off.push(`${Math.round(-gap('calories')).toLocaleString()} calories under`);
   return off;
 }
 
@@ -134,6 +178,7 @@ export const homeItems = (meal, amounts) => meal.foods.flatMap((part, i) => (amo
 }] : []));
 export const addUp = (items) => Object.fromEntries(KEYS.map((k) => [k, tidy(items.reduce((sum, i) => sum + i[k], 0))]));
 const SCALES = [0.5, 0.75, 1, 1.25, 1.5];
+const BIG = [...SCALES, 1.75, 2, 2.25, 2.5]; // for when the owner asks for a big meal
 export const scaled = (part, by) => Math.min(part.most, Math.max(part.step, Math.ceil(tidy(part.normal * by / part.step) - 0.5) * part.step));
 
 /* ---------- Takeaway ---------- */
@@ -278,46 +323,46 @@ export const placeOf = (item) => (item.build ? item.build.shop ?? 'subway' : PLA
 
 /* ---------- Choosing ---------- */
 
-// wish = { meal, kind: 'takeaway' | 'home' | 'either', quick, easy, whole }
+// wish = { calories, focus: a key of FOCUS, kind: 'takeaway' | 'home' | 'either', quick, easy, whole }
 // Gives every idea that matches, best first, in threes that differ from each other.
-export async function findIdeas({ wish, targets, eaten, names = [], saved = [], never = [], closed = [], now = wish.meal, aim = null }) {
-  // aim: exactly what one meal of a plan should be, in place of a share of the day
-  const { left, share } = aim ? { left: aim, share: aim } : shareOut(targets, eaten, wish.meal, now);
-  const over = left.calories <= 0;
-  const shortOnProtein = left.protein > 5;
-  const cost = over ? (n) => n.calories / 1000 : (n) => distance(n, share); // at or over the target: the lightest first
+export async function findIdeas({ wish, targets, eaten, names = [], saved = [], never = [], closed = [], now = 'dinner', aim = null }) {
+  // aim: exactly what one meal of a plan should be, in place of the calories the owner chose. Then wish.meal says which meal it is.
+  const { left, share } = aim ? { left: aim, share: aim } : aimFor(wish.calories, wish.focus ?? 'day', targets, eaten);
+  const meal = aim ? wish.meal : wish.calories <= 350 ? 'snack' : now === 'snack' ? 'dinner' : now;
+  const cost = (n) => distance(n, share);
   const [list, shops, home] = await Promise.all([loadFoods(), loadShops(), loadHomeMeals()]);
   const best = new Map();
   const put = (idea) => {
     if (isHidden(idea, never)) return;
     let { cost: c } = idea;
-    if (!over && names.some((n) => n.toLowerCase().startsWith(idea.name.toLowerCase()))) c += 0.15; // had it today
+    if (names.some((n) => n.toLowerCase().startsWith(idea.name.toLowerCase()))) c += 0.15; // had it today
     if (!(best.get(idea.key)?.cost <= c)) best.set(idea.key, { ...idea, cost: c });
   };
-  // Lunches and dinners can stand in for each other. A late snack can be a small meal if a lot of the day is still left.
-  const suits = (times) => (times.includes(wish.meal) ? 0 : MAIN.includes(wish.meal) && times.some((t) => MAIN.includes(t)) ? 0.08
-    : wish.meal === 'snack' && !over && share.calories > 350 && times.some((t) => MAIN.includes(t)) ? 0.1 : over && times.includes('snack') ? 0 : null);
+  // Lunches and dinners can stand in for each other. A main meal also does for a few calories, or in the morning, if the owner chose the calories.
+  const suits = (times) => (times.includes(meal) ? 0 : !times.some((t) => MAIN.includes(t)) ? null
+    : MAIN.includes(meal) ? 0.08 : !aim || (meal === 'snack' && share.calories > 350) ? 0.1 : null);
 
   if (wish.kind !== 'takeaway') {
-    for (const meal of home) {
-      const extra = suits(TIMES[meal.when]) ?? (wish.meal !== 'snack' && meal.when !== 'small' ? 0.1 : null); // at home, eggs can be dinner
-      if (extra === null || (wish.quick && !meal.quick) || (wish.easy && !meal.easy) || (wish.whole && !meal.whole)) continue;
-      const texts = [meal.name, ...meal.foods.map((p) => p.name)];
-      const groups = [...new Set(meal.foods.flatMap((p) => p.contains))];
+    const scales = !aim && share.calories > 700 ? BIG : SCALES;
+    for (const dish of home) {
+      const extra = suits(TIMES[dish.when]) ?? (dish.when !== 'small' && (!aim || meal !== 'snack') ? 0.1 : null); // at home, eggs can be dinner
+      if (extra === null || (wish.quick && !dish.quick) || (wish.easy && !dish.easy) || (wish.whole && !dish.whole)) continue;
+      const texts = [dish.name, ...dish.foods.map((p) => p.name)];
+      const groups = [...new Set(dish.foods.flatMap((p) => p.contains))];
       // The meat, fish, eggs or yogurt can change by a different amount than the rest, but not wildly.
-      for (const a of over ? [0.5] : SCALES) for (const b of over ? [0.5] : SCALES) {
+      for (const a of scales) for (const b of scales) {
         if (Math.abs(a - b) > 0.5) continue;
-        const amounts = meal.foods.map((p) => scaled(p, p.lean ? a : b));
-        const numbers = addUp(homeItems(meal, amounts));
-        if (complete(numbers)) put({ key: meal.id, type: 'home', name: meal.name, texts, groups, meal, amounts, numbers, says: [], minutes: meal.minutes, source: 'Canadian Nutrient File, Health Canada, 2026',
-          resized: amounts.some((n, i) => n !== meal.foods[i].normal), cost: cost(numbers) + extra + 0.06 * (Math.abs(a - 1) + Math.abs(b - 1)) });
+        const amounts = dish.foods.map((p) => scaled(p, p.lean ? a : b));
+        const numbers = addUp(homeItems(dish, amounts));
+        if (complete(numbers)) put({ key: dish.id, type: 'home', name: dish.name, texts, groups, meal: dish, amounts, numbers, says: [], minutes: dish.minutes, source: 'Canadian Nutrient File, Health Canada, 2026',
+          resized: amounts.some((n, i) => n !== dish.foods[i].normal), cost: cost(numbers) + extra + 0.06 * (Math.abs(a - 1) + Math.abs(b - 1)) });
       }
     }
   }
   if (wish.kind !== 'home' && !wish.whole) {
     const offer = (ideas) => { for (const idea of ideas) { const extra = suits(idea.times); if (extra !== null) put({ ...idea, cost: idea.cost + extra }); } };
-    if (!closed.includes('subway')) offer(subwayIdeas(list, cost, over));
-    for (const shop of shops) if (!closed.includes(shop.id)) offer(shopIdeas(shop, cost, over));
+    if (!closed.includes('subway')) offer(subwayIdeas(list, cost));
+    for (const shop of shops) if (!closed.includes(shop.id)) offer(shopIdeas(shop, cost));
     for (const f of list.all) {
       const place = f.place && PLACES.find(([, name]) => name === f.place)?.[0];
       if (!place || closed.includes(place) || f.odd || f.limited || ['Pizza', 'Pasta'].includes(f.group)) continue;
@@ -332,28 +377,23 @@ export async function findIdeas({ wish, targets, eaten, names = [], saved = [], 
     if (!m.items.length || m.items.some((i) => closed.includes(placeOf(i)))) continue;
     if (!m.items.every(complete)) { unread.push(m.name); continue; }
     const numbers = addUp(m.items);
-    put({ key: `saved-${m.id}`, type: 'saved', name: m.name, saved: m, texts: [m.name, ...m.items.flatMap(textsOf)], numbers, says: [], source: [...new Set(m.items.map((i) => i.source ?? 'typed in by you'))].join('; '), cost: cost(numbers) - (over ? 0 : 0.15) });
+    put({ key: `saved-${m.id}`, type: 'saved', name: m.name, saved: m, texts: [m.name, ...m.items.flatMap(textsOf)], numbers, says: [], source: [...new Set(m.items.map((i) => i.source ?? 'typed in by you'))].join('; '), cost: cost(numbers) - 0.15 });
   }
 
   // Three at a time: not two from the same restaurant while there is something else.
-  let rest = [...best.values()].sort((a, b) => a.cost - b.cost);
-  if (over && shortOnProtein) { // among the lightest, the most protein first
-    const light = [];
-    while (rest.length) light.push(...rest.splice(0, 20).sort((a, b) => b.numbers.protein - a.numbers.protein));
-    rest = light;
-  }
+  const rest = [...best.values()].sort((a, b) => a.cost - b.cost);
   const ideas = [];
   while (rest.length) {
     const three = [];
     while (three.length < 3 && rest.length) {
       const next = rest.findIndex((r) => !three.some((x) => x.name === r.name || (x.place && x.place === r.place)));
-      const near = next >= 0 && (over ? next < 12 : rest[next].cost - rest[0].cost < 0.35);
+      const near = next >= 0 && rest[next].cost - rest[0].cost < 0.35;
       three.push(...rest.splice(near ? next : 0, 1));
     }
     ideas.push(...three);
   }
   const after = (n) => Object.fromEntries(KEYS.map((k) => [k, left[k] == null ? null : tidy(left[k] - n[k])]));
-  return { left, share, over, shortOnProtein, unread, ideas: ideas.map((i) => ({ ...i, after: after(i.numbers), off: over ? [] : whatIsOff(i.numbers, share) })) };
+  return { left, share, unread, ideas: ideas.map((i) => ({ ...i, after: after(i.numbers), off: whatIsOff(i.numbers, share) })) };
 }
 
 // Is there anything at all that this word would hide? For telling the owner about a typing mistake.

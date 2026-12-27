@@ -20,7 +20,7 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - Settings has six colour choices, kept on the phone (setting `theme`), not in backups.
 - Every screen above the five main ones has a back arrow at the top left (`up` in `draw()`). It goes back at once and never asks, even with unsaved changes: the owner wants it that way.
 - Add Food and Add to Meal have "Scan a barcode" (`#scan`). A scanned food opens on the usual portion screen; if it isn't found or has gaps, the label screen (`#label`) says so and asks for the numbers.
-- Today has "Suggest a meal" (`#suggest` for the choices, `#ideas`, then `#idea`, or `#build/idea` for a restaurant order). It picks from the 60 home-made meals, Saved Meals and the restaurants to fit what is left today. Saved Meals can be marked takeaway or home-made (`kind`); unmarked ones show under either. Settings has the restaurants to leave out and the Never suggest list.
+- Today has "Suggest a meal" (`#suggest` for the choices: how many calories, what matters most, what kind; `#ideas`, then `#idea`, or `#build/idea` for a restaurant order). It picks from the 60 home-made meals, Saved Meals and the restaurants to fit what is left today. Saved Meals can be marked takeaway or home-made (`kind`); unmarked ones show under either. Settings has the restaurants to leave out and the Never suggest list.
 - "Plan my meals" (`#dayplan/<date>`, `#swap/<date>/<place>`, `#planned/<date>/<place>`) makes a full day of 3 to 6 meals that fits that day's targets, for today or up to two weeks ahead. See Plan my meals rules. The owner doesn't want a shopping list.
 - No accounts, no server, no tracking. The only thing ever sent is a barcode number to Open Food Facts, when the owner scans one.
 
@@ -79,13 +79,16 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 ## Suggest a meal rules
 - All of it runs on the phone, in `js/suggest.js`. No AI, nothing sent.
 - The home-made meals are in `data/meals.json`, made only by `tools/build_meals.py`. It holds foods and amounts, never nutrition: the app adds that up from `foods.json`. Show the owner the list again before changing it. Times are rough and the screen says so.
-- For ideas and plans, the owner doesn't want meals sorted strictly into breakfast, lunch and dinner. Screens only say "Meal" and "Something small"; `when` in `meals.json` is `morning`, `main` or `small`, and only steers the picking. Behind it:
+- The owner doesn't want meals sorted into breakfast, lunch and dinner, and had the choice between "Meal" and "Something small" removed: the owner picks the calories instead. `when` in `meals.json` is `morning`, `main` or `small`, and only steers the picking.
+- The calories are a slider (200 to 1,000, in fifties; `CALORIE_RANGE`), which the owner asked for. It starts on a fair share of what is left (`startCalories`). A number chosen by hand (`wanted` in `js/app.js`) lasts until food is logged or the time of day moves on. 350 or less also brings in small things; above 700, home-made meals can go up to 2.5 times.
+- What matters most (`FOCUS` in `js/suggest.js`): Fits my day follows what is left. High protein is at least 30% of the calories, High carb at least 55%, Low carb at most 25%, Low fat at most 20%. An idea only counts as fitting if its own numbers meet that; otherwise it says how many grams it is off. It is remembered, like the kind.
+- How the starting share works:
 - A day is breakfast 25%, lunch 30%, dinner 35%, snack 10%. What is left is shared across this meal and the later ones; meals already passed don't count, eaten or skipped. The meal comes from the clock: before 11, 11 to 3, 3 to 9, after 9.
-- Order of importance: protein, then not going over the calories, then carbs and fat. When nothing fits, show the closest and what is off. At or over the calories, say so once, without nagging, and show the lightest.
+- Order of importance in Fits my day: protein, then not going over the calories, then carbs and fat. With another choice, that comes first, then the calories, then some protein. When nothing fits, show the closest and what is off. At or over the day's calories, say so once, without nagging, start on 200, and still aim for what the owner chooses.
 - Never guess: an idea with a missing number, or an ingredient marked "This number looks wrong", is left out. That is why the barBURRITO orders have no beans.
 - Of Tim Hortons' drinks only the protein lattes are suggested, as snacks.
 - A takeaway order gets at most two simple changes (double the meat, leave one thing off), always written on the idea. It keeps its `build`, so it can be changed later.
-- Home-made amounts go from about half to one and a half, in steps a person can measure (whole eggs, 5 g, 10 g).
+- Home-made amounts go from about half to one and a half (more for a big meal, never past `MOST`), in steps a person can measure (whole eggs, 5 g, 10 g).
 - Quick, Easy and Whole foods are only known for the home-made meals, so restaurants ignore the first two and Whole foods leaves them out. Saved Meals can't be checked, so they are left out unless marked as takeaway.
 - Never suggest (setting `leaveOut`: `{ closed, never, updatedAt }`) matches whole words in names and ingredients. The six quick buttons use the word lists in `js/suggest.js`; where a restaurant doesn't list the contents, dairy, eggs and gluten are taken to be in it. It must always say it can't be relied on for allergies. Importing keeps every word from both sides and never removes one.
 
