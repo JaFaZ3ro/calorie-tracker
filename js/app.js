@@ -5,7 +5,7 @@ import {
   scannedFood, isShop, loadShops, helping, looksWrong, eatenText, startOf, usualParts, totalOfOrder, describeOrder, plain,
 } from './foods.js';
 import { readAmount, sayAmount, amountOn, withAmount, findLogged, loggedName, tidyCount } from './amounts.js';
-import { PLACES, GROUPS, groupOf, mealAt, shareOut, findIdeas, countHidden, homeItems, amountText, loadHomeMeals } from './suggest.js';
+import { PLACES, GROUPS, groupOf, mealAt, CALORIE_RANGE, startCalories, aimFor, findIdeas, countHidden, homeItems, amountText, loadHomeMeals } from './suggest.js';
 import { COUNTS, POWDER, powderItem, totalOf, shapeOf, shareOf, planDay, refit, othersFor, isAvoided } from './plan.js';
 import { PRESETS, GOALS, STEPS, PER_KG, LIMITS, ageOn, calculate, sessionBurn, finish, weekAverage, calibrate, isFarOff } from './targets.js';
 import { tidyCode, typedCode, startCamera, stopCamera, askOpenFoodFacts, isComplete, labelStart, fromLabel, scannedPortions } from './barcode.js';
@@ -1590,20 +1590,18 @@ async function shopScreen(id, from) {
 const KINDS = [['takeaway', 'Takeaway'], ['home', 'Home-made'], ['either', 'Either']];
 const WISHES = [['quick', 'Quick', 'Under 15 minutes. Times are rough.'], ['easy', 'Easy', 'Five ingredients or fewer, not counting oil and seasoning'],
   ['whole', 'Whole foods', 'Home-made from mostly unprocessed foods']];
-let mealtime = null; // { meal, at }: a size chosen by hand, until the time of day moves on
-const SIZES_OF_MEAL = [['meal', 'Meal'], ['snack', 'Something small']];
+const FOCUSES = [['day', 'Fits my day', 'Protein, carbs and fat follow what you have left today.'],
+  ['protein', 'High protein', 'At least 30% of the calories come from protein.'], ['carbs', 'High carb', 'At least 55% of the calories come from carbs.'],
+  ['lowcarb', 'Low carb', 'At most 25% of the calories come from carbs.'], ['lowfat', 'Low fat', 'At most 20% of the calories come from fat.']];
+const [LEAST_CALORIES, MOST_CALORIES] = CALORIE_RANGE;
+let wanted = null; // { calories, at }: calories chosen by hand, until something is logged or the time of day moves on
 let page3 = 0; // which three ideas are on the screen
 let idea = null; // the one that was opened
 let amounts = []; // how much of each food in it
 
-// The clock only decides how much of the day a meal gets. Late in the evening it starts on something small.
-const chosenMeal = () => {
-  const now = mealAt(new Date().getHours());
-  const size = mealtime?.at === dayKey() + now ? mealtime.meal : now === 'snack' ? 'snack' : 'meal';
-  return { now, size, meal: size === 'snack' ? 'snack' : now === 'snack' ? 'dinner' : now };
-};
 const gramsLeft = (n) => `${whole(Math.abs(n))}\u00a0g${n < 0 ? ' over' : ''}`;
-const aimText = (n) => MACROS.filter(([k]) => n[k] != null).map(([k, label]) => `${label} ${whole(n[k])}`).join(', ');
+// What the meal should be: only what was asked for, or protein, carbs and fat to fit the day.
+const aimText = (n) => (n.want ? `${n.want.least ? 'At least' : 'At most'} ${whole(n.want.grams)} g ${n.want.k}` : MACROS.filter(([k]) => n[k] != null).map(([k, label]) => `${label} ${whole(n[k])}`).join(', '));
 // What the day looks like after eating it.
 const leftText = (n) => {
   const rest = MACROS.filter(([k]) => n[k] != null).map(([k, label]) => `${n.calories < 0 ? label : label.toLowerCase()} ${gramsLeft(n[k])}${n.calories < 0 && n[k] >= 0 ? ' left' : ''}`).join(', ');
@@ -1612,7 +1610,12 @@ const leftText = (n) => {
 
 async function suggestData() {
   const [{ targets }, entries, last] = await Promise.all([planOn(dayKey()), db.entriesOn(dayKey()), db.getSetting('suggest')]);
-  return { targets, entries, eaten: totalsOf(entries), wish: { kind: 'either', quick: false, easy: false, whole: false, ...last, ...chosenMeal() } };
+  const eaten = totalsOf(entries);
+  const now = mealAt(new Date().getHours());
+  const at = `${dayKey()} ${now} ${eaten.calories}`;
+  const calories = wanted?.at === at ? wanted.calories : targets?.calories ? startCalories(targets, eaten, now) : null;
+  const wish = { kind: 'either', focus: 'day', quick: false, easy: false, whole: false, ...last, now, at, calories };
+  return { targets, entries, eaten, wish };
 }
 const noTargets = (title = 'Suggest a Meal', why = 'Ideas are picked to fit what you have left today') => [
   h('div', { class: 'head' }, h('h1', { tabindex: -1 }, title)),
@@ -1629,13 +1632,39 @@ async function suggestScreen() {
   const set = guard(async (change, key) => {
     Object.assign(wish, change);
     show(key);
-    const { kind, quick, easy, whole: natural } = wish;
-    await db.putSetting('suggest', { kind, quick, easy, whole: natural });
+    const { kind, focus, quick, easy, whole: natural } = wish;
+    await db.putSetting('suggest', { kind, focus, quick, easy, whole: natural });
   }, 'Your choice was not remembered. Try again.');
+  const { left } = aimFor(wish.calories, 'day', targets, eaten);
+  const room = Math.floor(left.calories);
+  // The slider moves in fifties. "Use all" can set a number in between.
+  const slider = h('input', { id: 'calories', class: 'slider', type: 'range', min: LEAST_CALORIES, max: MOST_CALORIES, step: 50, value: wish.calories, oninput: () => choose(Number(slider.value)) });
+  const chosen = h('b', {});
+  const all = room >= LEAST_CALORIES && room <= MOST_CALORIES && h('button', { type: 'button', class: 'x', onclick: () => choose(room) }, `Use all ${whole(room)}`);
+  const note = h('p', { class: 'soft', 'aria-live': 'polite' });
+  function choose(n) {
+    wish.calories = n;
+    wanted = { calories: n, at: wish.at };
+    count();
+  }
+  const calories = h('section', {}, h('h2', { class: 'slidehead' }, h('label', { for: 'calories' }, 'How many calories'), chosen), slider, h('div', { class: 'leftnow' }, note, all));
+  function count() {
+    chosen.textContent = whole(wish.calories);
+    slider.value = wish.calories;
+    slider.setAttribute('aria-valuetext', `${whole(wish.calories)} calories`);
+    slider.style.setProperty('--at', (wish.calories - LEAST_CALORIES) / (MOST_CALORIES - LEAST_CALORIES));
+    if (all) all.hidden = wish.calories === room;
+    const past = wish.calories - room;
+    note.textContent = room <= 0 ? `You’ve reached your calories for today${room < 0 ? `, ${whole(-room)} over` : ''}.`
+      : past > 0 ? `That’s ${whole(past)} more than the ${whole(room)} you have left today.` : `You have ${whole(room)} left today.`;
+    const { share } = aimFor(wish.calories, wish.focus, targets, eaten);
+    sum.replaceChildren(h('b', {}, `About ${whole(share.calories)} calories`), h('span', {}, aimText(share)));
+  }
   function show(key) {
     const out = wish.kind === 'takeaway';
-    body.replaceChildren(
-      choices('How big', SIZES_OF_MEAL, wish.size, (size) => { mealtime = { meal: size, at: dayKey() + mealAt(new Date().getHours()) }; Object.assign(wish, chosenMeal()); show(size); }),
+    const focus = choices('What matters most', FOCUSES, wish.focus, (k) => set({ focus: k }, k));
+    focus.append(h('p', { class: 'soft' }, FOCUSES.find(([k]) => k === wish.focus)[2]));
+    body.replaceChildren(calories, focus,
       choices('What kind', KINDS, wish.kind, (kind) => set({ kind }, kind)),
       h('section', {}, h('h2', {}, 'Home-made meals'),
         out ? h('p', { class: 'soft' }, 'Quick, Easy and Whole foods are off for takeaway.')
@@ -1643,14 +1672,12 @@ async function suggestScreen() {
             h('i', {}), h('span', {}, h('b', {}, name), h('small', {}, what))))),
         !out && wish.whole && wish.kind === 'either' && h('p', { class: 'soft' }, 'Restaurant meals never count as whole foods, so all ideas will be home-made.'),
         !out && (wish.quick || wish.easy || wish.whole) && h('p', { class: 'soft' }, 'The app can’t tell this about your Saved Meals, so they are left out unless marked as takeaway.')));
-    const { left, share } = shareOut(targets, eaten, wish.meal, wish.now);
-    sum.replaceChildren(...(left.calories <= 0 ? [h('b', {}, 'No calories left'), h('span', {}, 'You’ll see the lightest ideas')]
-      : [h('b', {}, `About ${whole(share.calories)} calories`), h('span', {}, aimText(share))]));
+    count();
     if (key) body.querySelector(`[data-key=${key}]`)?.focus({ preventScroll: true });
   }
   show();
   return [
-    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Suggest a Meal'), h('p', { class: 'soft' }, 'Picked to fit what you have left today, shared with the meals still to come.')),
+    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Suggest a Meal'), h('p', { class: 'soft' }, 'Choose the calories and what matters most. It starts on a fair share of what you have left today.')),
     body,
     h('a', { class: 'open', href: '#settings/suggest' }, 'Restaurants and foods to leave out'),
     h('div', { class: 'dock' }, sum, h('a', { class: 'btn main', href: '#ideas', onclick: () => { page3 = 0; } }, 'Show ideas')),
@@ -1669,12 +1696,12 @@ async function ideasScreen() {
   const found = await findIdeas({ wish, now: wish.now, targets, eaten, names: entries.map((e) => e.name), saved, never: out?.never, closed: out?.closed });
   if (page3 * 3 >= found.ideas.length) page3 = 0;
   const three = found.ideas.slice(page3 * 3, page3 * 3 + 3);
-  const close = found.over || found.ideas.some((i) => !i.off.length);
+  const close = found.ideas.some((i) => !i.off.length);
   const over = Math.round(-found.left.calories);
   return [
-    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, wish.size === 'snack' ? 'Small Ideas' : 'Meal Ideas'),
-      h('p', { class: 'soft' }, found.over ? 'The lightest ones' : `Aiming for about ${whole(found.share.calories)} calories. ${aimText(found.share)}.`)),
-    found.over && h('p', { class: 'note' }, `You’ve reached your calories for today${over > 0 ? `, ${whole(over)} over` : ''}. If you’re still hungry, these are light.${found.shortOnProtein ? ` You have ${grams(found.left.protein)} g of protein to go, so the most protein comes first.` : ''}`),
+    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Meal Ideas'),
+      h('p', { class: 'soft' }, `Aiming for about ${whole(found.share.calories)} calories. ${aimText(found.share)}.`)),
+    over >= 0 && h('p', { class: 'note' }, `You’ve reached your calories for today${over > 0 ? `, ${whole(over)} over` : ''}.`),
     !close && three.length > 0 && h('p', { class: 'note' }, 'Nothing fits this well. These come closest, with what is off.'),
     three.length > 0 ? h('ul', { class: 'list ideas' }, three.map((i) => h('li', {}, h('a', { href: i.build ? '#build/idea' : '#idea', onclick: () => { idea = i; amounts = i.type === 'home' ? [...i.amounts] : i.type === 'saved' ? i.saved.items.map(() => 1) : [1]; } },
       h('span', {}, h('span', { class: 'name' }, i.name),
