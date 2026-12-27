@@ -608,9 +608,11 @@ async function suggestLogic(t) {
     const part = { protein: (n) => n.protein + 0.5 >= n.calories * 0.3 / 4, carbs: (n) => n.carbs + 0.5 >= n.calories * 0.55 / 4, lowcarb: (n) => n.carbs - 0.5 <= n.calories * 0.25 / 4, lowfat: (n) => n.fat - 0.5 <= n.calories * 0.2 / 9 }; // to the gram
     for (const kind of ['home', 'takeaway']) for (const calories of [300, 500, 700]) for (const focus of Object.keys(part)) {
       const { ideas } = await find({ wish: { calories, focus, kind } }); const good = ideas.filter((i) => !i.off.length);
-      if (`${kind} ${calories} ${focus}` === 'home 700 lowcarb') { assert(ideas[0].off.length > 0); continue; } // few home-made meals are low in carbs, and it says so
       assert(good.length > 0, `${kind} ${calories} ${focus}`); assert(ideas[0].off.length === 0 || good[0].cost < ideas[0].cost + 0.35);
       for (const i of good) assert(part[focus](i.numbers) && i.numbers.calories <= calories * 1.05 + 25 && i.numbers.calories >= calories * 0.9 - 50, `${i.name} ${calories} ${focus} ${JSON.stringify(i.numbers)}`);
+    }
+    for (const [calories, least] of [[200, 3], [300, 6], [500, 8], [700, 6], [900, 3]]) { // the home-made meals that are low in carbs
+      const { ideas } = await find({ wish: { calories, focus: 'lowcarb', kind: 'home' } }); assert(ideas.filter((i) => !i.off.length).length >= least, `${calories}: ${ideas.filter((i) => !i.off.length).map((i) => i.name)}`);
     }
     const [big] = (await find({ wish: { kind: 'home', calories: 1200 } })).ideas; assert(big.numbers.calories > 1080 && big.numbers.calories < 1300, String(big.numbers.calories));
   });
@@ -753,7 +755,8 @@ async function suggestScreens(t) {
   });
   await check('says when nothing fits, and when the calories are used up', async () => {
     await page.getByText('Suggest a meal', { exact: true }).click(); await page.getByRole('button', { name: 'Use all 240' }).click(); await has('About 240 calories'); assert.equal(await page.getByRole('button', { name: /^Use all/ }).count(), 0);
-    await t.addFood({ name: 'Oil', calories: 180, protein: 0, carbs: 0, fat: 20 }); await page.getByText('Suggest a meal', { exact: true }).click(); await h1('Suggest a Meal'); await has('That’s 140 more than the 60 you have left today'); await page.locator('#calories').fill('700'); await press('Low carb'); await press('Home-made'); await page.getByText('Show ideas').click(); await has('Nothing fits this well'); assert(await page.locator('.ideas .off').count() > 0); await has(/over on carbs|calories under/); await seen('68-nothing-fits'); await page.locator('.back').click(); await press('Fits my day'); await press('Either');
+    await t.addFood({ name: 'Oil', calories: 180, protein: 0, carbs: 0, fat: 20 }); await page.getByText('Suggest a meal', { exact: true }).click(); await h1('Suggest a Meal'); await has('That’s 140 more than the 60 you have left today'); const leave = (value) => page.evaluate((v) => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const store = r.result.transaction('settings', 'readwrite').objectStore('settings'); (v ? store.put({ key: 'leaveOut', value: v }) : store.delete('leaveOut')).onsuccess = () => { r.result.close(); ok(); }; }; }), value);
+    await leave({ closed: ['subway', 'chipotle', 'barburrito', 'pitapit', 'jjbean', 'tims'], never: [], updatedAt: 1 }); await page.locator('#calories').fill('950'); await press('Low fat'); await press('Takeaway'); await page.getByText('Show ideas').click(); await has('Nothing fits this well'); assert(await page.locator('.ideas .off').count() > 0); await has(/over on fat|calories under/); await seen('68-nothing-fits'); await leave(null); await page.locator('.back').click(); await press('Fits my day'); await press('Either');
     await t.addFood({ name: 'Cake', calories: 400, protein: 4, carbs: 50, fat: 20 }); await open(); await has('You’ve reached your calories for today, 340 over'); assert.equal(await page.getByText(/Takes you [\d,]+ calories over/).count(), 3); await seen('69-over');
     await page.locator('.back').click(); await h1('Suggest a Meal'); assert.equal(await page.locator('#calories').inputValue(), '200'); await has('You’ve reached your calories for today, 340 over'); assert.equal(await page.getByRole('button', { name: /^Use all/ }).count(), 0);
   });
@@ -1355,11 +1358,18 @@ async function planLogic(t) {
     if (plan.reduce((s, m) => s + (m.scoops ?? 0), 0) > 2 || plan.some((m) => (m.scoops ?? 0) > 1)) bad.push('scoops');
     for (const m of plan) if (!m.items.every((i) => S.complete(i) && i.source && i.portion)) bad.push(m.name);
     return bad.length ? [bad.join(), plan.map((m) => m.name).join()] : null; };`;
-  await check('the 60 meals: right number of each, with limits on size', async () => {
+  await check('the 74 meals: right number of each, with limits on size', async () => {
     const r = await run(`async (P, S) => { const all = await S.loadHomeMeals(); const kinds = {}; const bad = [];
       for (const m of all) { kinds[m.when] = (kinds[m.when] ?? 0) + 1; m.foods.forEach((p) => { if (S.scaled(p, 2.5) > p.most || p.normal > p.most) bad.push(m.name + p.name); }); const n = S.addUp(S.homeItems(m, m.foods.map((p) => p.normal))); if (!m.tip || !S.complete(n) || n.calories < 150 || n.calories > 850) bad.push(m.name); }
       return { kinds, bad, egg: S.scaled(all.find((m) => /omelette/.test(m.name)).foods[0], 2.5) }; }`);
-    assert.deepEqual(r, { kinds: { morning: 13, main: 39, small: 8 }, bad: [], egg: 5 });
+    assert.deepEqual(r, { kinds: { morning: 16, main: 47, small: 11 }, bad: [], egg: 5 });
+  });
+  await check('the 14 meals that are low in carbs stay that way at every size', async () => {
+    const names = ['Ham, cheddar and pepper omelette', 'Smoked salmon scramble with asparagus', 'Bacon and eggs with spinach and avocado', 'Chicken, avocado and feta salad', 'Cheeseburger lettuce wraps', 'Baked salmon with asparagus and feta', 'Steak with mushrooms and green beans', 'Zucchini noodles with turkey and tomato sauce', 'Roast chicken thighs with cauliflower', 'Garlic butter shrimp with zucchini', 'Coconut chicken curry with cauliflower', 'Avocado with tuna and lemon', 'Boiled eggs with cucumber and feta', 'Cheddar, almonds and cucumber'];
+    const r = await run(`async (P, S, names) => { const all = await S.loadHomeMeals(); const bad = []; const sizes = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5];
+      for (const name of names) { const m = all.find((x) => x.name === name); if (!m) { bad.push(name); continue; }
+        for (const a of sizes) for (const b of sizes) if (Math.abs(a - b) <= 0.5) { const n = S.addUp(S.homeItems(m, m.foods.map((p) => S.scaled(p, p.lean ? a : b)))); if (n.carbs * 4 > n.calories * 0.25) bad.push([name, a, b, n.carbs, n.calories]); } }
+      return bad; }`, names); assert.deepEqual(r, []);
   });
   for (const [name, targets] of Object.entries(days)) await check(`plans fit a ${name} day, for 3 to 6 meals`, async () => {
     const counts = name === 'match' ? [4, 5, 6] : [3, 4, 5, 6];
