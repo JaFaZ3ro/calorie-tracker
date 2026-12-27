@@ -164,6 +164,10 @@ async function setMeals(date, count) {
   await refresh();
 }
 
+const toastDeleted = (entry) => toast(`Deleted ${entry.name}`, {
+  label: 'Undo',
+  run: guard(async () => { await db.putEntry(entry); if (!dirty) refresh(); }, 'Could not bring it back. Add it again.'),
+});
 async function moveTo(id, section) {
   const entry = await db.getEntry(id);
   if (!entry || sectionOf(entry) === section) return;
@@ -327,6 +331,39 @@ let swipe = null; // the finger: { date, x, y, dx, at, calendar, on }
 let pages = null; // the days beside this one while they move: { 1: the next day, -1: the day before }, each a promise
 let turned = false; // true while the day that was swiped to takes this one's place
 
+// Sliding a food left uncovers a bin. It only offers to delete: the food goes when the bin is tapped.
+const BIN = 76; // how far a food slides, as wide as .bin
+let slid = null; // the food slid open
+let closing = false; // true for a tap that only closes it
+const slideTo = (li, x) => { li.style.setProperty('--slid', `${x}px`); li.style.setProperty('--away', Math.min(1, -x / 40)); };
+function shut(li) {
+  if (slid === li) slid = null;
+  li.classList.remove('held');
+  slideTo(li, 0);
+  setTimeout(() => { if (slid !== li && swipe?.row !== li) { li.classList.remove('slid'); li.querySelector('.bin')?.remove(); } }, 250);
+}
+function uncover(li) {
+  if (slid && slid !== li) shut(slid);
+  if (!li.querySelector('.bin')) {
+    li.append(h('button', { class: 'bin', type: 'button', 'aria-label': `Delete ${li.querySelector('.name').textContent}`, onclick: guard(async () => {
+      const entry = await db.getEntry(li.dataset.id);
+      if (!entry) return;
+      await db.deleteEntry(entry.id);
+      slid = null;
+      await refresh();
+      toastDeleted(entry);
+    }, 'Not deleted. Try again.') }, icon('M4 7h16M10 4h4M6.5 7l.8 12.5h9.4L17.5 7M10 10.5v6M14 10.5v6')));
+  }
+  li.classList.add('slid', 'held');
+}
+$screen.addEventListener('click', (e) => {
+  if (!closing) return;
+  closing = false;
+  e.preventDefault();
+  e.stopPropagation();
+  if (slid) shut(slid);
+}, true);
+
 const pageWidth = () => document.documentElement.clientWidth;
 const placePages = (dx) => {
   $screen.style.translate = `${dx}px`;
@@ -357,7 +394,9 @@ async function glide(to) {
 }
 async function endSwipe() {
   const moved = swipe?.on && !swipe.calendar;
+  const row = swipe?.on && swipe.row;
   swipe = null;
+  if (row) return shut(row);
   const set = pages;
   if (!moved || !set) return;
   await glide(0);
@@ -366,9 +405,15 @@ async function endSwipe() {
 document.addEventListener('touchstart', (e) => {
   if (e.touches.length > 1) return endSwipe();
   const { clientX: x, clientY: y } = e.touches[0];
+  closing = false;
+  if (slid && !slid.isConnected) slid = null;
+  if (slid && !e.target.closest?.('.bin')) {
+    closing = !e.target.closest?.('.grip');
+    if (!slid.contains(e.target) || !closing) shut(slid);
+  }
   const date = $screen.querySelector('.head[data-day]')?.dataset.day;
   if (!date || pages || x < 24 || x > innerWidth - 24 || e.target.closest?.('.grip, .tabs, #toast')) return;
-  swipe = { date, x, y, dx: 0, at: e.timeStamp, calendar: e.target.closest('.calendar') };
+  swipe = { date, x, y, dx: 0, at: e.timeStamp, calendar: e.target.closest('.calendar'), food: e.target.closest('.daypart li') };
 }, { passive: true });
 // Not passive: once a touch is a swipe, the phone must not scroll with it.
 $screen.addEventListener('touchmove', (e) => {
@@ -382,10 +427,16 @@ $screen.addEventListener('touchmove', (e) => {
     if (!e.cancelable) return; // the page is still rolling on from a scroll
     swipe.on = true;
     swipe.start = clientX; // begins without a jump
-    if (!swipe.calendar) { pages = {}; $screen.className = 'turning'; }
+    if (swipe.food && (dx < 0 || slid === swipe.food)) { swipe.row = swipe.food; swipe.from = slid === swipe.food ? -BIN : 0; uncover(swipe.row); }
+    else if (!swipe.calendar) { pages = {}; $screen.className = 'turning'; }
   }
   if (e.cancelable) e.preventDefault();
   swipe.dx = clientX - swipe.start;
+  if (swipe.row) {
+    const at = Math.min(0, swipe.from + swipe.dx);
+    slideTo(swipe.row, at < -BIN ? -BIN + (at + BIN) / 5 : at);
+    return;
+  }
   if (swipe.calendar || !swipe.dx) return;
   const side = swipe.dx < 0 ? 1 : -1;
   const atEnd = side > 0 && swipe.date >= lastDay();
@@ -395,8 +446,15 @@ $screen.addEventListener('touchmove', (e) => {
 }, { passive: false });
 document.addEventListener('touchend', async (e) => {
   if (!swipe?.on) { swipe = null; return; }
-  const { x, at, date, calendar } = swipe;
+  const { x, at, date, calendar, row, from } = swipe;
   const dx = e.changedTouches[0].clientX - x;
+  if (row) {
+    swipe = null;
+    if (from ? dx > 24 : dx > -36) return shut(row);
+    slid = row;
+    row.classList.remove('held');
+    return slideTo(row, -BIN);
+  }
   const far = Math.abs(dx) > 80 || (Math.abs(dx) > 30 && Math.abs(dx) / (e.timeStamp - at) > 0.4);
   const side = dx < 0 ? 1 : -1;
   if (far && calendar) calendar.querySelector(dx < 0 ? '.after' : '.before').click();
@@ -437,7 +495,7 @@ async function dayScreen(date) {
     hasTargets && !targets.calories && h('p', { class: 'note' }, 'Your calorie bar is missing because no calorie target is saved. Check your grams in Settings, then tap Save targets. ', h('a', { href: '#settings' }, 'Open Settings')),
     !entries.length && h('p', { class: 'empty soft' }, isToday ? 'Nothing logged yet today. Tap + to add a food.' : ahead ? 'Nothing logged for this day yet.' : 'Nothing logged on this day.'),
     dayParts(entries, date, counts?.[date]),
-    entries.length > 0 && h('p', { class: 'empty soft' }, 'Tap a food to change or delete it. Drag it by the dots to move it to another meal.'),
+    entries.length > 0 && h('p', { class: 'empty soft' }, 'Tap a food to change it. Slide it left to delete it. Drag it by the dots to move it to another meal.'),
     ...(isToday ? plannedToday(planned, entries, targets, next) : ahead && targets?.calories ? plannedAhead(planned, entries, date) : []),
     weight && h('a', { class: 'open weigh', href: '#weight' }, weighed ? `Weight this morning: ${kilos(weighed.kg)}` : 'Log your morning weight'),
     h('div', { class: 'dock' }, isToday && h('a', { class: 'btn', href: '#suggest' }, 'Suggest a meal'), h('a', { class: 'btn main', href: isToday ? '#add' : `#add/${date}` }, isToday ? 'Add food' : 'Add food to this day')),
@@ -989,10 +1047,7 @@ async function foodScreen(entry, where) {
     await db.deleteEntry(entry.id);
     dirty = false;
     back(entry.date);
-    toast(`Deleted ${entry.name}`, {
-      label: 'Undo',
-      run: guard(async () => { await db.putEntry(entry); if (!dirty) refresh(); }, 'Could not bring it back. Add it again.'),
-    });
+    toastDeleted(entry);
   }, 'Not deleted. Try again.');
 
   // Everything under the Food box: foods eaten before, matches from the food list, and Create a meal.

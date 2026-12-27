@@ -1571,6 +1571,19 @@ async function otherDays(t) {
   await check('a swipe across a food does not open it', async () => {
     await page.evaluate(() => scrollTo(0, 0)); const b = await page.locator('.daypart a .name').first().boundingBox(); await swipe(b.x + 20, b.x + 200, b.y + 8); await h1('Yesterday'); await tab('Today'); await h1('Today');
   });
+  await check('sliding a food left uncovers a bin, and only tapping the bin deletes it', async () => {
+    const row = page.locator('.daypart li', { hasText: 'Oats' }); const bin = page.getByRole('button', { name: 'Delete Oats' }); const name = row.locator('.name');
+    await settled(); await page.evaluate(() => scrollTo(0, 0)); const b = await name.boundingBox(); const y = b.y + 10;
+    const gone = async () => { await bin.waitFor({ state: 'detached' }); assert.equal(await name.evaluate((el) => el.getBoundingClientRect().x), b.x); };
+    const open = async (to = 180) => { await swipe(300, to, y); await bin.waitFor(); await settled(); const r = await bin.boundingBox(); assert(r.width >= 44 && r.height >= 44 && r.x + r.width <= 393, JSON.stringify(r)); };
+    await swipe(300, 280, y); await gone(); await h1('Today'); // too short
+    await open(); await h1('Today'); await seen('130-bin'); const [n, d] = [await name.boundingBox(), await bin.boundingBox()]; assert(n.x >= 16 && n.x + n.width <= d.x, 'the name stays in view'); await swipe(150, 260, y); await gone(); await h1('Today'); // slid back, not the day before
+    await open(30); assert.equal(await row.count(), 1); // even all the way across only offers
+    await page.touchscreen.tap(60, y); await gone(); await h1('Today'); await open(); await page.touchscreen.tap(200, 60); await gone(); await h1('Today'); // other taps only close it
+    await page.touchscreen.tap(b.x + 10, y); await h1('Edit Food'); await page.locator('.back').click(); await h1('Today'); // and then a tap opens the food again
+    await open(); await page.emulateMedia({ colorScheme: 'dark' }); await shot('131-bin-dark'); await page.emulateMedia({ colorScheme: 'light' });
+    await bin.tap(); await toast('Deleted Oats'); await row.waitFor({ state: 'detached' }); await page.getByRole('button', { name: 'Undo' }).click(); await row.waitFor(); await h1('Today'); await gone();
+  });
   await check('the top of every day is as tall, with or without a back arrow', async () => {
     const tall = () => page.locator('.head').evaluate((el) => el.getBoundingClientRect().height); await settled(); const today = await tall(); await before(); await h1('Yesterday'); assert.equal(await tall(), today); await tab('Today'); await h1('Today');
   });
