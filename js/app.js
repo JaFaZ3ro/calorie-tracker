@@ -246,28 +246,109 @@ function dayParts(entries, date) {
   return h('div', { class: 'dayparts' }, part(null, 'Not sorted yet'), SECTIONS.map(([id, name]) => part(id, name)));
 }
 
+/* ---------- Moving between days ---------- */
+
+const DAYS_AHEAD = 14; // as far as meals can be planned
+const lastDay = () => shiftDay(dayKey(), DAYS_AHEAD);
+const dayHref = (date) => (date === dayKey() ? '#today' : `#day/${date}`);
+const NEXT = 'M9 5.5l6.5 6.5L9 18.5';
+const BEFORE = 'M15 5.5L8.5 12l6.5 6.5';
+
+// The date at the top right. Tapping it opens a month to pick a day from; days with food have a dot.
+function datePicker(date) {
+  const near = ['Today', 'Yesterday', 'Tomorrow'].includes(dayLabel(date));
+  const at = toDate(date);
+  const text = at.toLocaleDateString(undefined, { ...(near && { weekday: 'short' }), month: 'long', day: 'numeric', ...(at.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
+  const panel = h('div', { class: 'calendar', hidden: true });
+  const close = () => { panel.hidden = true; button.setAttribute('aria-expanded', 'false'); };
+  const button = h('button', { class: 'when', type: 'button', 'aria-expanded': 'false', 'aria-label': `${text}. Choose another day`, onclick: guard(async () => {
+    if (!panel.hidden) return close();
+    const logged = new Set((await db.allEntries()).map((e) => e.date));
+    const show = (year, month) => {
+      const first = new Date(year, month, 1);
+      const step = (by) => () => { show(year, month + by); panel.querySelector(by < 0 ? '.before' : '.after').focus({ preventScroll: true }); };
+      const move = (by) => h('button', { type: 'button', class: by < 0 ? 'before' : 'after', 'aria-label': by < 0 ? 'Month before' : 'Next month', disabled: by > 0 && dayKey(new Date(year, month + 1, 1)) > lastDay(), onclick: step(by) }, icon(by < 0 ? BEFORE : NEXT));
+      const days = Array.from({ length: new Date(year, month + 1, 0).getDate() }, (_, i) => dayKey(new Date(year, month, i + 1)));
+      panel.replaceChildren(
+        h('div', { class: 'monthbar' }, move(-1), h('b', { 'aria-live': 'polite' }, first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })), move(1)),
+        h('div', { class: 'grid' }, WEEKDAYS.map((d) => h('small', { 'aria-hidden': 'true' }, d.slice(0, 3))),
+          days.map((d, i) => h('a', {
+            href: d > lastDay() ? null : dayHref(d), class: logged.has(d) ? 'logged' : null, style: i ? null : `grid-column:${first.getDay() + 1}`,
+            'aria-label': `${longDay(d)}${logged.has(d) ? ', has food' : ''}`, 'aria-current': d === dayKey() ? 'date' : null, 'aria-disabled': d > lastDay() ? 'true' : null,
+            'data-shown': d === date, onclick: d === date ? (e) => { e.preventDefault(); close(); } : null,
+          }, String(i + 1)))),
+        ...(date === dayKey() ? [] : [h('a', { class: 'totoday', href: '#today' }, 'Go to today')]));
+    };
+    show(at.getFullYear(), at.getMonth());
+    panel.hidden = false;
+    button.setAttribute('aria-expanded', 'true');
+  }, 'The calendar could not be opened. Try again.') }, text);
+  return [button, panel];
+}
+
+// Swiping left shows the next day and right the day before; on an open calendar, the next month or the one before.
+// The edges of the screen are left alone, because an iPhone goes back and forward from there.
+let swipe = null;
+function endSwipe() {
+  if (swipe?.on) { $screen.className = 'settle'; $screen.style.setProperty('--drag', '0px'); }
+  swipe = null;
+}
+document.addEventListener('touchstart', (e) => {
+  if (e.touches.length > 1) return endSwipe();
+  const { clientX: x, clientY: y } = e.touches[0];
+  const date = $screen.querySelector('.head[data-day]')?.dataset.day;
+  if (!date || x < 24 || x > innerWidth - 24 || e.target.closest?.('.grip, .tabs, #toast')) return;
+  swipe = { date, x, y, dx: 0, at: e.timeStamp, calendar: e.target.closest('.calendar') };
+}, { passive: true });
+document.addEventListener('touchmove', (e) => {
+  if (!swipe) return;
+  const { clientX, clientY } = e.touches[0];
+  swipe.dx = clientX - swipe.x;
+  if (!swipe.on) {
+    const dy = Math.abs(clientY - swipe.y);
+    if (Math.hypot(swipe.dx, dy) < 10) return;
+    if (Math.abs(swipe.dx) < dy * 1.5) { swipe = null; return; } // scrolling, not swiping
+    swipe.on = true;
+  }
+  if (swipe.calendar) return;
+  $screen.className = 'drag';
+  $screen.style.setProperty('--drag', `${swipe.dx < 0 && swipe.date >= lastDay() ? swipe.dx / 5 : swipe.dx}px`);
+}, { passive: true });
+document.addEventListener('touchend', (e) => {
+  if (!swipe?.on) { swipe = null; return; }
+  const { dx, at, date, calendar } = swipe;
+  const far = Math.abs(dx) > 80 || (Math.abs(dx) > 30 && Math.abs(dx) / (e.timeStamp - at) > 0.4);
+  if (far && calendar) calendar.querySelector(dx < 0 ? '.after' : '.before').click();
+  else if (far && dx < 0 && date >= lastDay()) toast('You can look two weeks ahead');
+  else if (far) { swipe = null; location.hash = dayHref(shiftDay(date, dx < 0 ? 1 : -1)); return; }
+  endSwipe();
+});
+document.addEventListener('touchcancel', endSwipe);
+
 async function dayScreen(date) {
   const isToday = date === dayKey();
-  const [entries, plan, planned, next] = await Promise.all([db.entriesOn(date), planOn(date), isToday && db.getPlan(date), isToday && db.getPlan(tomorrow())]);
+  const ahead = date > dayKey();
+  const [entries, plan, planned, next] = await Promise.all([db.entriesOn(date), planOn(date), (isToday || ahead) && db.getPlan(date), isToday && db.getPlan(tomorrow())]);
   const { targets, profile } = plan;
   const weight = isToday && profile && await weightTrend();
   const weighed = weight && weight.weights.find((w) => w.date === date);
   const waiting = profile?.asked > shiftDay(date, -7); // "Not now" is not asked again for a week
+  const near = ['Today', 'Yesterday', 'Tomorrow'].includes(dayLabel(date));
   const total = totalsOf(entries);
   const hasTargets = targets && ['calories', 'protein', 'carbs', 'fat'].some((k) => targets[k]);
   const page = [
-    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, dayName(date)), h('span', { class: 'soft' }, longDay(date)),
-      plan.calc && h('a', { class: 'daytype', href: `#plan/${date}` }, h('span', {}, h('b', {}, dayTitle(plan.sessions)), ownText(plan.own) && h('small', {}, ownText(plan.own))), h('span', {}, 'Change')),
-      summary(total, targets)),
+    h('div', { class: 'head', 'data-day': date }, h('h1', { tabindex: -1 }, near ? dayLabel(date) : WEEKDAYS[toDate(date).getDay()]), datePicker(date),
+      summary(total, targets),
+      plan.calc && h('a', { class: 'daytype', href: `#plan/${date}` }, h('span', {}, h('b', {}, dayTitle(plan.sessions)), ownText(plan.own) && h('small', {}, ownText(plan.own))), h('span', {}, 'Change'))),
     installNote(),
     plan.short > 0 && h('p', { class: 'note' }, shortText(plan)),
     weight && !waiting && (weight.trend.state === 'suggest' || weight.farOff) && h('p', { class: 'note' }, 'Your weight trend suggests changing your targets. Nothing changes unless you say so. ', h('a', { href: '#weight' }, 'Have a look')),
     !hasTargets && h('p', { class: 'note' }, 'Set your daily targets to see how much you have left. ', h('a', { href: '#settings' }, 'Set targets')),
     hasTargets && !targets.calories && h('p', { class: 'note' }, 'Your calorie bar is missing because no calorie target is saved. Check your grams in Settings, then tap Save targets. ', h('a', { href: '#settings' }, 'Open Settings')),
-    !entries.length && h('p', { class: 'empty soft' }, isToday ? 'Nothing logged yet today. Tap + to add a food.' : 'Nothing logged on this day.'),
+    !entries.length && h('p', { class: 'empty soft' }, isToday ? 'Nothing logged yet today. Tap + to add a food.' : ahead ? 'Nothing logged for this day yet.' : 'Nothing logged on this day.'),
     dayParts(entries, date),
     entries.length > 0 && h('p', { class: 'empty soft' }, 'Tap a food to change or delete it. Drag it by the dots to move it to another meal.'),
-    ...(isToday ? plannedToday(planned, entries, targets, next) : []),
+    ...(isToday ? plannedToday(planned, entries, targets, next) : ahead && targets?.calories ? plannedAhead(planned, entries, date) : []),
     weight && h('a', { class: 'open weigh', href: '#weight' }, weighed ? `Weight this morning: ${kilos(weighed.kg)}` : 'Log your morning weight'),
     h('div', { class: 'dock' }, isToday && h('a', { class: 'btn', href: '#suggest' }, 'Suggest a meal'), h('a', { class: 'btn main', href: isToday ? '#add' : `#add/${date}` }, isToday ? 'Add food' : 'Add food to this day')),
   ];
@@ -477,7 +558,7 @@ async function planScreen(date) {
       h('details', { class: 'fold' }, h('summary', { class: 'open' }, 'How this was calculated'), how),
       !past && h('a', { class: 'open', href: `#dayplan/${date}` }, 'Plan my meals'),
       h('a', { class: 'open', href: '#week' }, 'Weekly schedule'), h('a', { class: 'open', href: '#profile' }, 'Your profile')),
-    h('div', { class: 'btns pair' }, canGoBack ? h('a', { class: 'btn', href: `#plan/${near(-1)}` }, dayName(near(-1))) : null, near(1) <= shiftDay(dayKey(), 14) && h('a', { class: 'btn', href: `#plan/${near(1)}` }, near(1) === shiftDay(dayKey(), 1) ? 'Tomorrow' : dayName(near(1)))),
+    h('div', { class: 'btns pair' }, canGoBack ? h('a', { class: 'btn', href: `#plan/${near(-1)}` }, dayName(near(-1))) : null, near(1) <= lastDay() && h('a', { class: 'btn', href: `#plan/${near(1)}` }, near(1) === shiftDay(dayKey(), 1) ? 'Tomorrow' : dayName(near(1)))),
   ];
 }
 
@@ -1612,6 +1693,14 @@ const wholeLine = (n) => macroLine(Object.fromEntries(NUMBERS.map((k) => [k, n[k
 const plannedText = (m) => `${m.minutes ? `About ${m.minutes} minutes: ` : ''}${m.items.map((i) => (m.type === 'home' ? `${inBrackets(i.name)} ${i.portion.replace(', in water or stirred in', '')}` : i.name)).join(', ')}`;
 
 // On Today: the way in before anything is eaten, then what is still planned.
+// A day still to come: its meals can be looked at, but not eaten yet.
+function plannedAhead(plan, entries, date) {
+  if (!plan) return entries.length ? [] : [h('a', { class: 'open', href: `#dayplan/${date}` }, 'Plan my meals')];
+  return [h('h2', { class: 'month' }, 'Planned'),
+    h('ul', { class: 'list meals' }, plan.meals.map((m, at) => h('li', {}, h('a', { href: `#planned/${date}/${at}` }, h('span', { class: 'name' }, m.name))))),
+    h('a', { class: 'open', href: `#dayplan/${date}` }, 'Meal plan for this day')];
+}
+
 function plannedToday(plan, entries, targets, next) {
   const ahead = targets?.calories > 0 && h('a', { class: 'open', href: `#dayplan/${tomorrow()}` }, next ? 'Tomorrow’s meal plan' : 'Plan tomorrow’s meals');
   if (!plan) return !targets?.calories ? [] : entries.length ? [ahead] : [h('a', { class: 'open', href: `#dayplan/${dayKey()}` }, 'Plan my meals'), next && ahead];
@@ -1652,7 +1741,7 @@ async function dayPlanScreen(date) {
   const quick = h('button', { class: 'filter', type: 'button', 'aria-pressed': String(wish.quick), onclick: () => { quick.setAttribute('aria-pressed', String(!wish.quick)); remember({ quick: !wish.quick }); } },
     h('i', {}), h('span', {}, h('b', {}, 'Keep it quick'), h('small', {}, 'Only meals under 15 minutes. Times are rough.')));
   const near = (by) => shiftDay(date, by);
-  const days = h('div', { class: 'btns pair' }, near(-1) >= dayKey() && h('a', { class: 'btn', href: `#dayplan/${near(-1)}` }, dayLabel(near(-1))), near(1) <= shiftDay(dayKey(), 14) && h('a', { class: 'btn', href: `#dayplan/${near(1)}` }, dayLabel(near(1))));
+  const days = h('div', { class: 'btns pair' }, near(-1) >= dayKey() && h('a', { class: 'btn', href: `#dayplan/${near(-1)}` }, dayLabel(near(-1))), near(1) <= lastDay() && h('a', { class: 'btn', href: `#dayplan/${near(1)}` }, dayLabel(near(1))));
 
   // What the owner will train that day. It changes this day only, and the targets follow at once.
   const trainingTitle = h('span', {});
@@ -2379,6 +2468,8 @@ function installNote() {
 let dirty = false; // true while something typed has not been saved
 let shownDay = dayKey();
 let drawing = 0;
+let daysFrom = 'history'; // where another day was opened from: History, or Today by swiping or with the calendar
+const dayTab = (date) => (date === dayKey() ? 'today' : daysFrom);
 const whereTo = (arg) => (arg === 'meal' || isDay(arg) ? arg : dayKey());
 
 async function draw() {
@@ -2407,20 +2498,20 @@ async function draw() {
     else if (route === 'restaurants') { tab = 'meals'; page = await restaurantsScreen(); up = '#meal'; }
     else if (route === 'meal' || route === 'meals') { tab = 'meals'; up = route === 'meal' && draft ? draft.back : null; page = up ? await mealScreen() : await mealsScreen(); }
     else if (route === 'settings') { page = await settingsScreen(); up = arg === 'suggest' ? (/^#dayplan\//.test(previous) ? previous : '#suggest') : null; }
-    else if (route === 'plan' && isDay(arg)) { tab = arg < dayKey() ? 'history' : 'today'; page = await planScreen(arg); up = arg < dayKey() ? `#day/${arg}` : '#today'; }
+    else if (route === 'plan' && isDay(arg)) { tab = dayTab(arg); page = await planScreen(arg); up = dayHref(arg); }
     else if (['dayplan', 'swap', 'planned'].includes(route) && isDay(arg)) {
       tab = 'today';
       page = arg < dayKey() ? await dayScreen(arg) : route === 'swap' ? await swapScreen(arg, Number(arg2)) : route === 'planned' ? await plannedScreen(arg, Number(arg2)) : await dayPlanScreen(arg);
-      up = route === 'dayplan' ? (/^#(plan\/|week$|settings$)/.test(previous) ? previous : '#today') : route === 'planned' && ['#today', ''].includes(previous) ? '#today' : `#dayplan/${arg}`;
+      up = route === 'dayplan' ? (/^#(plan\/|day\/|week$|settings$)/.test(previous) ? previous : '#today') : route === 'planned' && ['#today', '', `#day/${arg}`].includes(previous) ? dayHref(arg) : `#dayplan/${arg}`;
     }
     else if (route === 'powder') { tab = 'settings'; page = await powderScreen(); up = /^#dayplan\//.test(previous) ? previous : '#settings'; }
     else if (route === 'profile') { tab = 'settings'; page = await profileScreen(); up = /^#plan\//.test(previous) ? previous : '#settings'; }
     else if (route === 'week') { tab = 'settings'; page = await weekScreen(arg); up = arg ? '#week' : /^#plan\//.test(previous) ? previous : '#settings'; }
     else if (route === 'weight') { const fromSettings = previous === '#settings'; tab = fromSettings ? 'settings' : 'today'; page = await weightScreen(); up = fromSettings ? '#settings' : '#today'; }
-    else if (route === 'day' && isDay(arg)) { tab = arg === dayKey() ? 'today' : 'history'; page = await dayScreen(arg); up = '#history'; }
+    else if (route === 'day' && isDay(arg)) { if (previous === '#history') daysFrom = 'history'; else if (['#today', ''].includes(previous)) daysFrom = 'today'; tab = dayTab(arg); page = await dayScreen(arg); up = `#${daysFrom}`; }
     else {
       const entry = route === 'edit' ? await db.getEntry(arg) : null;
-      if (entry) { tab = entry.date === dayKey() ? 'today' : 'history'; page = await foodScreen(entry); up = entry.date === dayKey() ? '#today' : `#day/${entry.date}`; }
+      if (entry) { tab = dayTab(entry.date); page = await foodScreen(entry); up = entry.date === dayKey() ? '#today' : `#day/${entry.date}`; }
       else { tab = 'today'; page = await dayScreen(dayKey()); }
     }
   } catch (err) {
@@ -2431,7 +2522,11 @@ async function draw() {
   if (turn !== drawing) return; // a newer screen was asked for while this one loaded
   dirty = false;
   shownDay = dayKey();
+  const was = $screen.querySelector('.head[data-day]')?.dataset.day;
   $screen.replaceChildren(...page.filter(Boolean));
+  const now = $screen.querySelector('.head[data-day]')?.dataset.day;
+  swipe = null;
+  $screen.className = was && now && was !== now ? `slide ${now > was ? 'later' : 'earlier'}` : ''; // another day comes in from its own side
   if (up) $screen.querySelector('h1').before(h('a', { class: 'back', href: up, 'aria-label': 'Back', onclick: (e) => { e.preventDefault(); goBack(up); } }, icon('M20 12H5M11 5.5L4.5 12l6.5 6.5')));
   for (const link of document.querySelectorAll('.tabs a')) {
     if (link.dataset.tab === tab) link.setAttribute('aria-current', 'page');

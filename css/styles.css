@@ -32,6 +32,7 @@
   --soft: color-mix(in srgb, var(--top) 30%, #5c5c5c);
   --line: color-mix(in srgb, var(--top) 14%, #ffffff);
   --tint: color-mix(in srgb, var(--top) 8%, #ffffff);
+  --faint: color-mix(in srgb, var(--soft) 84%, var(--page));
   --edge: color-mix(in srgb, var(--top) 30%, #8c8c8c);       /* box borders: at least 3:1 on the page */
   --link: var(--top);
   --over: color-mix(in srgb, var(--pop) 65%, var(--top)); /* the part of a day past the target; must differ from --link */
@@ -86,6 +87,35 @@ ul { list-style: none; }
 .head h1:focus-visible { outline: none; } /* focused on each new screen so screen readers say it; never drawn */
 .head .soft { color: var(--on-top-soft); font-size: .875rem; }
 .head > p { flex: 0 0 100%; }
+/* The date at the top right, and the month it opens */
+.when { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.75rem; margin: -.625rem 0; padding: 0; border: 0; background: none; font: inherit; font-size: .875rem; color: var(--on-top-soft); cursor: pointer; }
+.when::after { content: ""; width: .4375rem; height: .4375rem; margin: -.25rem .125rem 0 0; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.when[aria-expanded=true]::after { margin-top: .25rem; transform: rotate(-135deg); }
+.calendar { flex: 1 0 100%; min-width: 0; margin: .75rem -.875rem 0; }
+.monthbar { display: flex; align-items: center; justify-content: space-between; }
+.monthbar button { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; border: 0; color: inherit; background: none; cursor: pointer; }
+.monthbar button:disabled { opacity: .35; cursor: default; }
+.monthbar svg { width: 1.375rem; height: 1.375rem; }
+.grid { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; }
+.grid small { padding: .25rem 0; font-size: .75rem; color: var(--on-top-soft); }
+.grid a { position: relative; display: grid; place-items: center; min-height: 2.75rem; border-radius: .75rem; color: inherit; text-decoration: none; font-weight: 500; }
+.grid a[aria-current] { font-weight: 750; box-shadow: inset 0 0 0 1.5px var(--on-top-soft); }
+.grid a[data-shown] { color: var(--on-pop); background: var(--pop); font-weight: 750; }
+.grid a[aria-disabled] { color: var(--on-top-soft); opacity: .5; }
+.grid .logged::after { content: ""; position: absolute; bottom: .3125rem; width: .3125rem; height: .3125rem; border-radius: 50%; background: var(--pop); }
+.grid .logged[data-shown]::after { background: currentColor; }
+.totoday { display: flex; align-items: center; justify-content: center; min-height: 2.75rem; color: inherit; font-size: .9375rem; font-weight: 650; text-underline-offset: 3px; }
+
+/* Swiping to another day: everything but the coloured top's ground and the buttons at the bottom follows the finger */
+main:has(> .head[data-day]) { touch-action: pan-y pinch-zoom; }
+:is(.drag, .settle) > :not(.head, .dock), :is(.drag, .settle) > .head > * { translate: var(--drag) 0; }
+.settle > :not(.head, .dock), .settle > .head > * { transition: translate .2s ease-out; }
+@media (prefers-reduced-motion: no-preference) {
+  .slide > :not(.head, .dock), .slide > .head > * { animation: slide .2s ease-out; }
+  .slide.later { --from: 3rem; }
+  .slide.earlier { --from: -3rem; }
+}
+@keyframes slide { from { translate: var(--from) 0; opacity: 0; } }
 .back ~ p { padding-left: 2.25rem; } /* lines up with the title */
 .back { display: grid; place-items: center; width: 2.75rem; height: 2.75rem; margin: -.5rem -.5rem -.5rem -.75rem; color: inherit; }
 .back svg { width: 1.5rem; height: 1.5rem; }
@@ -113,7 +143,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round
 .mine { margin-top: .75rem; }
 /* What kind of day it is, in the coloured top. Tap it to change the day. */
 .daytype {
-  flex: 0 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 2.75rem; margin-top: .75rem; padding: .375rem .875rem;
+  flex: 0 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 2.75rem; margin-top: 1rem; padding: .375rem .875rem;
   border-radius: .625rem; color: inherit; background: rgb(255 255 255 / .14); text-decoration: none; font-size: .9375rem;
 }
 .daytype > :first-child { min-width: 0; overflow-wrap: anywhere; }
@@ -386,10 +416,11 @@ section a { color: var(--link); font-weight: 600; }
 .grip { display: grid; place-items: center; flex: none; width: 2.75rem; height: 2.75rem; margin-left: -.75rem; padding: 0; border: 0; color: var(--soft); background: none; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .grip svg { width: 1.25rem; height: 1.25rem; stroke-width: 3; }
 .plus svg { width: 1.375rem; height: 1.375rem; stroke-width: 2; }
-.peek { flex: none; align-items: center; gap: .5rem; margin-left: .75rem; font-weight: 500; }
-.peek::after { content: ""; width: .4375rem; height: .4375rem; margin-top: -.25rem; margin-right: .25rem; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.peek { flex: none; align-items: center; gap: .375rem; margin-left: .75rem; font-size: .75rem; font-weight: 400; color: var(--faint); }
+.peek::after { content: ""; width: .375rem; height: .375rem; margin-top: -.1875rem; margin-right: .25rem; border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 .peek[aria-expanded=true]::after { margin-top: .25rem; transform: rotate(-135deg); }
 .more { flex: 0 0 100%; padding: 0 0 .75rem 2rem; }
+.more .detail { font-size: .8125rem; color: var(--faint); }
 .more .pick { margin-top: .375rem; }
 .moving .daypart[data-section] { outline: 1.5px dashed var(--line); }
 .moving .daypart.over { outline: 2px solid var(--link); }
