@@ -1041,7 +1041,7 @@ async function look(t) {
     const contrast = () => page.evaluate(() => {
       const probe = document.createElement('i'); document.body.append(probe);
       const light = (v) => { probe.style.color = `var(--${v})`; const c = document.createElement('canvas').getContext('2d'); c.fillStyle = getComputedStyle(probe).color; c.fillRect(0, 0, 1, 1); const [r, g, b] = [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map((n) => n / 255).map((n) => (n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-      const need = [['on-top', 'top', 4.5], ['on-top-soft', 'top', 4.5], ['pop', 'top', 3], ['on-pop', 'pop', 4.5], ['ink', 'page', 7], ['soft', 'page', 4.5], ['soft', 'tint', 4.5], ['link', 'page', 4.5], ['link', 'tint', 4.5], ['edge', 'page', 3], ['bad', 'page', 4.5]];
+      const need = [['on-top', 'top', 4.5], ['on-top-soft', 'top', 4.5], ['pop', 'top', 3], ['on-pop', 'pop', 4.5], ['ink', 'page', 7], ['soft', 'page', 4.5], ['soft', 'tint', 4.5], ['faint', 'page', 4.5], ['link', 'page', 4.5], ['link', 'tint', 4.5], ['edge', 'page', 3], ['bad', 'page', 4.5]];
       const low = need.filter(([a, b, min]) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05) < min; }).map((n) => n.join(' '));
       probe.remove(); return low;
     });
@@ -1460,11 +1460,65 @@ async function sections(t) {
   });
   await check('changing a food keeps its section, on other days too', async () => {
     await page.getByRole('link', { name: 'Edit Nuts' }).click(); await h1('Edit Food'); await page.locator('[name=calories]').fill('160'); await page.getByText('Save changes').click(); await page.locator('[data-section=snacks]').getByText('Nuts').waitFor(); assert.equal((await stored()).find((e) => e.name === 'Nuts').calories, 160);
-    await tab('History'); await page.getByText('Yesterday', { exact: true }).click(); await h1('Yesterday'); assert.deepEqual((await names()).Breakfast, ['Yesterday’s soup']); await page.getByRole('link', { name: 'Add food to lunch' }).click(); await t.byHand(); await page.locator('main [name=name]').fill('Toast'); await page.locator('main [name=calories]').fill('90'); await page.locator('main [type=submit]').click(); await h1('Yesterday'); await page.locator('[data-section=lunch]').getByText('Toast').waitFor();
+    await tab('History'); await page.getByText('Yesterday', { exact: true }).click(); await h1('Yesterday'); assert.deepEqual((await names()).Breakfast, ['Yesterday’s soup']); await page.getByRole('link', { name: 'Add food to lunch' }).click(); await h1('Add Food'); await t.byHand(); await page.locator('main [name=name]').fill('Toast'); await page.locator('main [name=calories]').fill('90'); await page.locator('main [type=submit]').click(); await h1('Yesterday'); await page.locator('[data-section=lunch]').getByText('Toast').waitFor();
   });
   await check('sections are in backups, and wrong ones are left out', async () => {
     await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 7); assert.equal(data.entries.find((e) => e.name === 'Nuts').section, 'snacks');
     await t.imp({ ...data, entries: [{ ...data.entries.find((e) => e.name === 'Nuts'), id: 'n1' }, { ...data.entries.find((e) => e.name === 'Nuts'), id: 'n2', section: 'brunch' }] }); await toast('2 added'); const list = await stored(); assert.equal(list.find((e) => e.id === 'n1').section, 'snacks'); assert(!('section' in list.find((e) => e.id === 'n2')));
+  });
+}
+
+// Other days: swiping, the calendar behind the date, and where the training sits.
+async function otherDays(t) {
+  const { page, url, h1, tab, has, toast, shot, noCuts, noSideways, imp, context } = t;
+  const cdp = await context.newCDPSession(page);
+  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+  const settled = () => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'));
+  const swipe = async (from, to, y = 150, y2 = y) => { await settled(); await touch('touchStart', from, y); for (let i = 1; i <= 5; i++) await touch('touchMove', from + (to - from) * i / 5, y + (y2 - y) * i / 5); await touch('touchEnd'); };
+  const next = () => swipe(300, 120); const before = () => swipe(120, 300);
+  const hash = () => page.evaluate(() => location.hash);
+  const date = page.locator('.when');
+  const seen = async (name) => { await settled(); await noCuts(name); await noSideways(); await shot(name); };
+  await page.clock.setFixedTime(new Date(2026, 9, 14, 12)); // a Wednesday in the middle of a month
+  const on = (id, name, d) => ({ ...food(id, name, 300, 20, 30, 10, null, 0), date: d, createdAt: new Date(`${d}T08:00:00`).getTime() });
+  await page.goto(url + '#settings'); await h1('Settings');
+  await imp({ app: 'calorie-tracker', format: 7, targets: SAMPLE.targets, entries: [on('a', 'Oats', '2026-10-14'), on('b', 'Soup', '2026-10-13'), on('c', 'Old stew', '2026-09-28')] }); await toast('3 added'); await tab('Today'); await h1('Today');
+  await check('swiping right shows the day before, and left goes forward again', async () => {
+    await page.locator('.daypart').getByText('Oats').waitFor(); await before(); await h1('Yesterday'); await page.locator('.daypart').getByText('Soup').waitFor(); assert.equal(await hash(), '#day/2026-10-13'); assert.equal(await page.locator('.tabs [aria-current]').innerText(), 'Today');
+    await before(); await h1('Monday'); assert.equal(await date.innerText(), 'October 12'); await next(); await h1('Yesterday'); await next(); await h1('Today'); assert.equal(await hash(), '#today'); await next(); await h1('Tomorrow'); await has('Nothing logged for this day yet'); await seen('120-tomorrow');
+    await settled(); await page.locator('.back').click(); await h1('Today');
+  });
+  await check('scrolling, short nudges, the edges and dragging a food do not change the day', async () => {
+    await swipe(200, 170); await swipe(5, 250); await swipe(200, 280, 600, 300); await settled(); await page.evaluate(() => scrollTo(0, 0)); const b = await page.getByRole('button', { name: 'Move Oats' }).boundingBox(); await swipe(b.x + 20, b.x + 250, b.y + 20);
+    await page.waitForTimeout(300); await h1('Today'); assert.equal(await hash(), '#today'); assert.equal(await page.locator('main').evaluate((el) => getComputedStyle(el.querySelector('.dayparts')).translate), '0px');
+  });
+  await check('a swipe across a food does not open it', async () => {
+    await page.evaluate(() => scrollTo(0, 0)); const b = await page.locator('.daypart a .name').first().boundingBox(); await swipe(b.x + 20, b.x + 200, b.y + 8); await h1('Yesterday'); await tab('Today'); await h1('Today');
+  });
+  await check('two weeks ahead is as far as it goes', async () => {
+    await page.goto(url + '#day/2026-10-28'); await h1('Wednesday'); await next(); await toast('two weeks ahead'); assert.equal(await hash(), '#day/2026-10-28'); await tab('Today');
+  });
+  await check('the date opens a calendar, and picking a day shows it', async () => {
+    await date.click(); await has('October 2026'); assert.equal(await date.getAttribute('aria-expanded'), 'true'); const cell = (n) => page.getByRole('link', { name: n }); const first = page.locator('.grid a').first(); const thu = await page.locator('.grid small').nth(4).boundingBox();
+    assert.equal(await page.locator('.grid small').nth(4).innerText(), 'Thu'); assert(Math.abs((await first.boundingBox()).x - thu.x) < 1, 'October 1, 2026 is a Thursday'); assert.equal(await page.locator('.grid a').count(), 31); assert.equal(await page.locator('.grid .logged').count(), 2); assert.equal(await page.locator('.grid [aria-disabled]').count(), 3); assert(await page.getByRole('button', { name: 'Next month' }).isDisabled()); assert(!/false|null|undefined/.test(await page.locator('main').innerText())); await seen('121-calendar');
+    await date.click(); assert.equal(await page.locator('.calendar').isVisible(), false); await date.click();
+    await page.getByRole('button', { name: 'Month before' }).click(); await has('September 2026'); await cell('Monday, September 28, has food').click(); await h1('Monday'); await page.locator('.daypart').getByText('Old stew').waitFor(); assert.equal(await date.innerText(), 'September 28');
+    await date.click(); await has('September 2026'); await page.getByText('Go to today').click(); await h1('Today');
+  });
+  await check('swiping on the calendar changes the month, not the day', async () => {
+    await date.click(); const b = await page.locator('.grid').boundingBox(); await swipe(120, 300, b.y + 100); await has('September 2026'); await swipe(300, 120, b.y + 100); await has('October 2026'); await h1('Today'); await swipe(300, 120, b.y + 100); await has('October 2026'); await date.click();
+  });
+  await check('from History the arrow still goes back to History, after swiping too', async () => {
+    await tab('History'); await page.locator('.days').getByText('Yesterday').click(); await h1('Yesterday'); await before(); await h1('Monday'); assert.equal(await page.locator('.tabs [aria-current]').innerText(), 'History'); await settled(); await page.locator('.back').click(); await h1('History');
+  });
+  await check('training sits between the macros and the food, and days ahead show their plan', async () => {
+    await page.goto(url + '#settings'); await h1('Settings'); await imp({ app: 'calorie-tracker', format: 7, entries: [], profile: { ...PERSON, born: '1986-01-01', updatedAt: 9 } }); await toast('Import done'); await tab('Today'); const y = async (s) => (await page.locator(s).first().boundingBox()).y;
+    await page.locator('.daytype').waitFor(); assert(await y('.macros') < await y('.daytype') && await y('.daytype') < await y('.daypart')); await seen('122-training');
+    await next(); await h1('Tomorrow'); await settled(); await page.getByText('Plan my meals').click(); await h1('Tomorrow’s Meals'); await page.getByText('Make my plan').click(); await page.getByText('Remove this plan').waitFor(); await page.locator('.back').click(); await h1('Tomorrow'); await has('Meal plan for this day'); assert.equal(await page.getByText('I ate this').count(), 0); await seen('123-ahead');
+    await page.locator('.meals a').first().click(); await page.locator('.back').click(); await h1('Tomorrow'); await page.locator('.daytype').click(); await page.locator('.back').click(); await h1('Tomorrow');
+  });
+  await check('fits a very small phone', async () => {
+    await page.setViewportSize({ width: 320, height: 640 }); await tab('Today'); await h1('Today'); await date.click(); await has('Oct'); await seen('124-small'); await date.click(); await before(); await h1('Yesterday'); await seen('125-small-yesterday'); assert((await page.locator('.when').boundingBox()).y < 40, 'the date stays beside the title');
   });
 }
 
@@ -1479,7 +1533,7 @@ async function iphone({ page, url, has }) {
   await Promise.all([
     files().catch(() => {}),
     part(browser, logging), part(browser, backups), part(browser, offlineAndUpdates), part(browser, install),
-    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, upgradeFromVersion5), part(browser, upgradeFromVersion10), part(browser, suggestLogic), part(browser, targetSums), part(browser, targetScreens), part(browser, planLogic), part(browser, planScreens), part(browser, sections), part(browser, suggestScreens), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, templates), part(browser, calorieBar), part(browser, menus), part(browser, look), part(browser, labelNumbers), part(withCamera, scanning),
+    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, upgradeFromVersion5), part(browser, upgradeFromVersion10), part(browser, suggestLogic), part(browser, targetSums), part(browser, targetScreens), part(browser, planLogic), part(browser, planScreens), part(browser, sections), part(browser, otherDays), part(browser, suggestScreens), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, templates), part(browser, calorieBar), part(browser, menus), part(browser, look), part(browser, labelNumbers), part(withCamera, scanning),
     part(browser, iphone, 'iPhone 13'),
   ]);
   await browser.close(); await withCamera.close(); fs.rmSync(films, { recursive: true });
