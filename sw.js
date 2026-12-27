@@ -1,6 +1,6 @@
 // Keeps a copy of the app on the phone so it opens offline.
 // RELEASE RULE: raise VERSION by 1 with every change to the app, or phones will not pick it up.
-const VERSION = 14;
+const VERSION = 15;
 const PREFIX = 'calorie-tracker-v'; // other sites on the same github.io address share the cache list
 const CACHE = PREFIX + VERSION;
 const FILES = [

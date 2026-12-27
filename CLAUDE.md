@@ -83,6 +83,7 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 
 ## Plan my meals rules
 - The picking is in `js/plan.js`, all on the phone. Plans are in the `plans` store, one for each date, with their own copy of the numbers.
+- The planning screen has the day's training on it (`sessionEditor`, the same as `#plan/<date>`), for that day only, and the targets follow at once. Changing it on a day with a plan shows "Refit portions". Today also links to tomorrow's plan, so the owner can see ahead.
 - Only for the start of the day: once food is logged that day there is no new plan, Keep or Refit. An existing plan stays, and its uneaten meals can still be swapped; the others then stay as they are.
 - Uses the home-made meals and Saved Meals that aren't takeaway. A restaurant comes in only when the owner swaps one in.
 - Food is spread evenly, with protein in every meal; with 5 or 6 meals one or two are smaller. Portions go up to 2.5 times, but never past `MOST` in `tools/build_meals.py`. No meal twice in a day, and those of the last two plans are avoided. At most two meals take 15 minutes or more.
