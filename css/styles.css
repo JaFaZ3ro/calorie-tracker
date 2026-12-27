@@ -372,6 +372,17 @@ section a { color: var(--link); font-weight: 600; }
 .words .x { flex: none; }
 .never .note { margin: 0; }
 
+/* Meals planned for a day */
+.planned li > a { flex: 0 0 100%; border: 0; padding: .75rem 0 .25rem; }
+.planned li { padding: 0; }
+.planned .macro { margin-top: .1875rem; font-size: .9375rem; }
+.planned .off { flex: 0 0 100%; font-size: .9375rem; font-weight: 650; }
+.planned .links { column-gap: 1.75rem; }
+.planned .x[aria-pressed=true] { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.planned .done .name, .planned .eatenmark { color: var(--soft); }
+.eatenmark { display: inline-flex; align-items: center; min-height: 2.75rem; font-size: .9375rem; font-weight: 650; }
+.swaps { margin-top: .75rem; }
+
 /* Colour choices */
 .themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: .625rem; margin-top: .875rem; }
 .themes button {

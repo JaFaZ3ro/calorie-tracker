@@ -18,10 +18,12 @@ export function mealAt(hour) {
 /* ---------- What this meal should be ---------- */
 
 // What is left today, shared across this meal and the later ones. Meals already passed don't count, eaten or skipped.
+// now: what the clock says, so something small in the morning leaves room for the rest of the day.
 // A target that was never set stays null.
-export function shareOut(targets, eaten, meal) {
+export function shareOut(targets, eaten, meal, now = meal) {
   const at = MEALTIMES.findIndex(([k]) => k === meal);
-  const part = MEALTIMES[at][2] / MEALTIMES.slice(at).reduce((sum, [, , n]) => sum + n, 0);
+  const from = Math.min(at, MEALTIMES.findIndex(([k]) => k === now));
+  const part = MEALTIMES[at][2] / MEALTIMES.slice(from).reduce((sum, [, , n]) => sum + n, 0);
   const left = Object.fromEntries(KEYS.map((k) => [k, targets[k] == null ? null : tidy(targets[k] - eaten[k])]));
   const share = Object.fromEntries(KEYS.map((k) => [k, left[k] == null ? null : Math.max(0, left[k] * part)]));
   return { left, share };
@@ -110,11 +112,11 @@ export function loadHomeMeals() {
     ...m,
     foods: m.foods.map(([code, g, count]) => {
       const food = list.byId.get(`c${code}`);
-      const [name, wholeFood, free, contains, one] = foods[code];
+      const [name, wholeFood, free, contains, one, most] = foods[code];
       // An amount is in grams, or a count of whole things like eggs. step: how much one tap changes it.
       const normal = one ? count : g;
       const step = one ? one[3] : normal >= 100 ? 10 : normal >= 15 ? 5 : 1;
-      return { food, name, wholeFood, free, contains, one, normal, step, lean: !free && food.calories >= 50 && food.protein * 4 / food.calories >= 0.3 };
+      return { food, name, wholeFood, free, contains, one, most: most ?? Infinity, normal, step, lean: !free && food.calories >= 50 && food.protein * 4 / food.calories >= 0.3 };
     }),
   }))).catch((err) => { loading = undefined; throw err; });
   return loading;
@@ -132,12 +134,13 @@ export const homeItems = (meal, amounts) => meal.foods.flatMap((part, i) => (amo
 }] : []));
 export const addUp = (items) => Object.fromEntries(KEYS.map((k) => [k, tidy(items.reduce((sum, i) => sum + i[k], 0))]));
 const SCALES = [0.5, 0.75, 1, 1.25, 1.5];
-const scaled = (part, by) => Math.max(part.step, Math.ceil(tidy(part.normal * by / part.step) - 0.5) * part.step);
+export const scaled = (part, by) => Math.min(part.most, Math.max(part.step, Math.ceil(tidy(part.normal * by / part.step) - 0.5) * part.step));
 
 /* ---------- Takeaway ---------- */
 
 export const PLACES = [['subway', 'Subway'], ['chipotle', 'Chipotle'], ['barburrito', 'barBURRITO'], ['pitapit', 'Pita Pit'], ['dominos', 'Domino’s'], ['jjbean', 'JJ Bean'], ['tims', 'Tim Hortons']];
 const MAIN = ['lunch', 'dinner'];
+const TIMES = { morning: ['breakfast'], main: MAIN, small: ['snack'] }; // home-made meals only know these three
 const SUGARY = /cookie|brownie/i;
 
 // Which meals a finished item suits. Things like dips suit none.
@@ -189,7 +192,7 @@ function bestOrder(parts, info, numbersOf, cost, simple) {
   return best;
 }
 const numbersIn = ({ calories, protein, carbs, fat }) => ({ calories, protein, carbs, fat });
-const complete = (n) => KEYS.every((k) => Number.isFinite(n[k]));
+export const complete = (n) => KEYS.every((k) => Number.isFinite(n[k]));
 
 function* subwayIdeas(list, cost, simple) {
   const source = list.byKey.get(ITALIAN).source;
@@ -270,15 +273,16 @@ function* shopIdeas(shop, cost, simple) {
 /* ---------- Saved Meals ---------- */
 
 // Restaurant ingredients are read from the order itself, so "no cheese" in its description doesn't count as cheese.
-const textsOf = (item) => [item.name, ...(item.build ? Object.keys(item.build.parts).filter((k) => item.build.parts[k]).map((k) => k.split('|').pop()) : [(item.portion ?? '').replace(/\bno [^;,+]*/gi, '')])];
-const placeOf = (item) => (item.build ? item.build.shop ?? 'subway' : PLACES.find(([, name]) => item.name.startsWith(`${name} `))?.[0]);
+export const textsOf = (item) => [item.name, ...(item.build ? Object.keys(item.build.parts).filter((k) => item.build.parts[k]).map((k) => k.split('|').pop()) : [(item.portion ?? '').replace(/\bno [^;,+]*/gi, '')])];
+export const placeOf = (item) => (item.build ? item.build.shop ?? 'subway' : PLACES.find(([, name]) => item.name.startsWith(`${name} `))?.[0]);
 
 /* ---------- Choosing ---------- */
 
 // wish = { meal, kind: 'takeaway' | 'home' | 'either', quick, easy, whole }
 // Gives every idea that matches, best first, in threes that differ from each other.
-export async function findIdeas({ wish, targets, eaten, names = [], saved = [], never = [], closed = [] }) {
-  const { left, share } = shareOut(targets, eaten, wish.meal);
+export async function findIdeas({ wish, targets, eaten, names = [], saved = [], never = [], closed = [], now = wish.meal, aim = null }) {
+  // aim: exactly what one meal of a plan should be, in place of a share of the day
+  const { left, share } = aim ? { left: aim, share: aim } : shareOut(targets, eaten, wish.meal, now);
   const over = left.calories <= 0;
   const shortOnProtein = left.protein > 5;
   const cost = over ? (n) => n.calories / 1000 : (n) => distance(n, share); // at or over the target: the lightest first
@@ -296,7 +300,7 @@ export async function findIdeas({ wish, targets, eaten, names = [], saved = [], 
 
   if (wish.kind !== 'takeaway') {
     for (const meal of home) {
-      const extra = suits([meal.when]);
+      const extra = suits(TIMES[meal.when]) ?? (wish.meal !== 'snack' && meal.when !== 'small' ? 0.1 : null); // at home, eggs can be dinner
       if (extra === null || (wish.quick && !meal.quick) || (wish.easy && !meal.easy) || (wish.whole && !meal.whole)) continue;
       const texts = [meal.name, ...meal.foods.map((p) => p.name)];
       const groups = [...new Set(meal.foods.flatMap((p) => p.contains))];

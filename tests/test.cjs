@@ -559,7 +559,7 @@ async function upgradeFromVersion1(t) {
     t.edit = (_file, body) => body;
     await page.evaluate(() => { window.oldPage = true; document.dispatchEvent(new Event('visibilitychange')); });
     await page.waitForFunction(() => !window.oldPage && document.querySelectorAll('.tabs a').length === 5); await has('1,000 of 2,000');
-    const after = await dump(); assert.equal(after.v, 4); assert.equal(after.data, before.data);
+    const after = await dump(); assert.equal(after.v, 5); assert.equal(after.data, before.data);
     await tab('History'); await has('Yesterday'); await tab('Saved Meals'); await has('Create a meal');
   });
 }
@@ -584,6 +584,7 @@ async function suggestLogic(t) {
     assert.deepEqual((await share({ ...none, calories: 1700 }, 'snack')).share.calories, 300); // the last one gets everything left
     assert.equal((await share({ ...none, calories: 2300, fat: 90 }, 'dinner')).share.calories, 0);
     assert.equal((await share(none, 'dinner', { ...T, fat: null })).share.fat, null);
+    assert.equal(await run('(S, a) => S.shareOut(...a).share.calories', [T, none, 'snack', 'breakfast']), 200); // something small in the morning is not the whole day
     assert.deepEqual(await run('(S) => [6, 10, 11, 14, 15, 20, 21, 23].map(S.mealAt)'), ['breakfast', 'breakfast', 'lunch', 'lunch', 'dinner', 'dinner', 'snack', 'snack']);
   });
   await check('puts protein first, then calories, then carbs and fat', async () => {
@@ -646,7 +647,7 @@ async function suggestLogic(t) {
     const left = await all(['mushroom']); assert(left.length < everything.length && !left.some((i) => /mushroom/i.test(i.texts.join())));
     const names = async (never) => (await all([never])).map((i) => i.name).join('; ');
     const [meat, fish, dairy, eggs, nuts, gluten] = [await names('meat'), await names('fish'), await names('dairy'), await names('eggs'), await names('nuts'), await names('gluten')];
-    for (const [text, no] of [[meat, /chicken(?! noodle)|steak|ham\b|turkey|bolognese|pepperoni|meat|bacon|b\.m\.t|cold cut/i], [fish, /tuna|salmon|cod\b|shrimp/i], [dairy, /chees|yogurt|pizza|parfait|croissant(?!.*vegan)/i], [eggs, /\begg|mayo|caesar/i], [nuts, /almond|peanut|walnut|pecan|\bnut\b/i], [gluten, /sandwich(?!.*gluten)|bagel|spaghetti|pizza|pita\b|muffin(?! \(gluten)/i]]) assert.doesNotMatch(text.replace(/Pita Pit/g, ''), no);
+    for (const [text, no] of [[meat, /chicken(?! noodle)|steak|ham\b|turkey|bolognese|pepperoni|meat|bacon|b\.m\.t|cold cut/i], [fish, /tuna|salmon|cod\b|shrimp/i], [dairy, /chees|yogurt|pizza|parfait|croissant(?!.*vegan)/i], [eggs, /\begg(?! roll)|mayo|caesar/i], [nuts, /almond|peanut|walnut|pecan|\bnut\b/i], [gluten, /sandwich(?!.*gluten)|bagel|spaghetti|pizza|pita\b|muffin(?! \(gluten)/i]]) assert.doesNotMatch(text.replace(/Pita Pit/g, ''), no);
     for (const text of [meat, fish, dairy, eggs, nuts, gluten]) assert(text.split('; ').length > 8);
     assert.equal(await run('(S) => S.countHidden("mushrom", [])'), 0); assert(await run('(S) => S.countHidden("mushrooms", [])') > 3);
   });
@@ -683,11 +684,11 @@ async function suggestScreens(t) {
   await check('picks the meal from the time and remembers the other choices', async () => {
     await t.imp({ ...SAMPLE, meals: [{ id: 'm1', name: 'Rice bowl', items: [{ name: 'Rice bowl', calories: 840, protein: 55, carbs: 78, fat: 33 }], createdAt: 5, updatedAt: 5 }] }); await toast('6 added');
     await tab('Today'); await shot('61-today'); const [a, b] = [await page.locator('.dock .btn').nth(0).boundingBox(), await page.locator('.dock .btn').nth(1).boundingBox()]; assert(Math.abs(a.width - b.width) < 2 && a.height < 50 && b.height < 50);
-    await page.getByText('Suggest a meal', { exact: true }).click(); await h1('Suggest a Meal'); assert.equal(await on('Dinner'), 1); assert.equal(await on('Either'), 1); await seen('62-suggest');
-    await page.locator('.filter', { hasText: 'Quick' }).click(); await press('Home-made'); await press('Lunch'); assert.equal(await on('Lunch'), 1);
-    await page.waitForTimeout(200); await page.reload(); await h1('Suggest a Meal'); assert.equal(await on('Home-made'), 1); assert.equal(await on('Quick'), 1); assert.equal(await on('Dinner'), 1);
+    await page.getByText('Suggest a meal', { exact: true }).click(); await h1('Suggest a Meal'); assert.equal(await on('Meal'), 1); assert.equal(await on('Either'), 1); await seen('62-suggest');
+    await page.locator('.filter', { hasText: 'Quick' }).click(); await press('Home-made'); await press('Something small'); assert.equal(await on('Something small'), 1);
+    await page.waitForTimeout(200); await page.reload(); await h1('Suggest a Meal'); assert.equal(await on('Home-made'), 1); assert.equal(await on('Quick'), 1); assert.equal(await on('Meal'), 1);
     await press('Takeaway'); await has('Whole foods are off for takeaway'); assert.equal(await page.locator('.wishes .filter').count(), 0); await press('Either'); assert.equal(await on('Quick'), 1); await page.locator('.filter', { hasText: 'Quick' }).click();
-    for (const [hour, meal] of [[9, 'Breakfast'], [11, 'Lunch'], [22, 'Snack']]) { await at(hour); await tab('Today'); await page.getByText('Suggest a meal', { exact: true }).click(); await h1('Suggest a Meal'); assert.equal(await on(meal), 1, meal); }
+    for (const [hour, meal] of [[9, 'Meal'], [11, 'Meal'], [22, 'Something small']]) { await at(hour); await tab('Today'); await page.getByText('Suggest a meal', { exact: true }).click(); await h1('Suggest a Meal'); assert.equal(await on(meal), 1, meal); }
     await at(17);
   });
   await check('shows three ideas, then others, and logs nothing by itself', async () => {
@@ -737,17 +738,17 @@ async function suggestScreens(t) {
   await check('backups carry the choices and marks, and importing never drops a word', async () => {
     await tab('Saved Meals'); await page.locator('.meals').getByText('Rice bowl').click(); await h1('Change Meal'); await press('Home-made'); await seen('71-mark'); await press('Save meal'); await toast('Saved Rice bowl');
     await tab('Settings'); const [file] = await Promise.all([page.waitForEvent('download'), press('Export Backup')]); const saved = JSON.parse(fs.readFileSync(await file.path(), 'utf8'));
-    assert.equal(saved.format, 5); assert.deepEqual(saved.leaveOut.never, ['mushrooms', 'eggs', 'fish']); assert.deepEqual(saved.leaveOut.closed, ['dominos']); assert.equal(saved.meals.find((m) => m.id === 'm1').kind, 'home');
+    assert.equal(saved.format, 6); assert.deepEqual(saved.leaveOut.never, ['mushrooms', 'eggs', 'fish']); assert.deepEqual(saved.leaveOut.closed, ['dominos']); assert.equal(saved.meals.find((m) => m.id === 'm1').kind, 'home');
     const now = async () => { const v = (await stored('settings')).find((s) => s.key === 'leaveOut')?.value; return v && [v.closed, v.never]; };
     const imp = async (d) => { await t.imp({ app: 'calorie-tracker', entries: [], ...d }); await toast('Import done'); await page.evaluate(() => { document.getElementById('toast').hidden = true; document.getElementById('toast').textContent = ''; }); };
     for (const format of [1, 2, 3]) { await imp({ format }); assert.deepEqual(await now(), [['dominos'], ['mushrooms', 'eggs', 'fish']]); } // old backups know nothing about it
     await imp({ format: 4, leaveOut: { closed: ['jjbean'], never: ['olive'], updatedAt: 1 } }); assert.deepEqual(await now(), [['dominos'], ['mushrooms', 'eggs', 'fish', 'olive']]);
     await at(18);
-    await imp({ format: 4, leaveOut: { closed: ['subway', 'nowhere', 5], never: [], updatedAt: Date.now() + 1e6 } }); assert.deepEqual(await now(), [['subway'], ['mushrooms', 'eggs', 'fish', 'olive']]);
+    await imp({ format: 4, leaveOut: { closed: ['subway', 'nowhere', 5], never: [], updatedAt: Date.now() + 1e9 } }); assert.deepEqual(await now(), [['subway'], ['mushrooms', 'eggs', 'fish', 'olive']]);
     await imp({ format: 4, leaveOut: { closed: 'x', never: [null, 7, '  ', { a: 1 }], updatedAt: 'x' } }); assert.deepEqual((await now())[1], ['mushrooms', 'eggs', 'fish', 'olive']);
     await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['settings', 'meals'], 'readwrite'); tx.objectStore('settings').delete('leaveOut'); tx.objectStore('meals').clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
     await imp(saved); assert.deepEqual(await now(), [['dominos'], ['mushrooms', 'eggs', 'fish']]); assert.equal((await stored('meals')).find((m) => m.id === 'm1').kind, 'home'); // onto an empty phone
-    await t.imp({ ...saved, format: 6 }); await toast('newer version');
+    await t.imp({ ...saved, format: 7 }); await toast('newer version');
   });
   await check('works offline', async () => {
     await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await page.waitForFunction(() => navigator.serviceWorker.controller);
@@ -792,7 +793,7 @@ async function upgradeFromVersion5(t) {
     t.edit = (_file, body) => body;
     await page.evaluate(() => { window.oldPage = true; document.dispatchEvent(new Event('visibilitychange')); });
     await page.waitForFunction(() => !window.oldPage); await has('1,000 of 2,000'); await tab('Add Food'); await has('Scan a barcode');
-    const after = await dump(); assert.equal(after.v, 4); assert.equal(after.data, before.data);
+    const after = await dump(); assert.equal(after.v, 5); assert.equal(after.data, before.data);
     await tab('Saved Meals'); await has('Usual lunch');
   });
 }
@@ -1179,7 +1180,7 @@ async function scanning(t) {
   await check('scanned foods are in backups, and Open Food Facts is credited', async () => {
     await tab('Settings'); assert.equal(await page.getByRole('link', { name: 'Open Food Facts' }).getAttribute('href'), 'https://world.openfoodfacts.org'); await has('Open Database License');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
-    assert.equal(data.format, 5); assert.equal(data.scanned.length, 5); assert.equal(data.entries.length, 7);
+    assert.equal(data.format, 6); assert.equal(data.scanned.length, 5); assert.equal(data.entries.length, 7);
     await page.evaluate(() => new Promise((r) => { const q = indexedDB.open('calorie-tracker'); q.onsuccess = () => { const tx = q.result.transaction('scanned', 'readwrite'); tx.objectStore('scanned').clear(); tx.oncomplete = () => { q.result.close(); r(); }; }; }));
     await t.imp({ ...data, scanned: [...data.scanned, { id: 'x', name: 'Bad' }] }); await toast('5 added, 0 updated, 1 unreadable'); await byNumber('0055000198592'); await h1('Corner store soup');
   });
@@ -1271,7 +1272,7 @@ async function targetScreens(t) {
   });
   await check('another day can be changed ahead, and Suggest a meal uses today’s target', async () => {
     await page.getByRole('link', { name: 'Tomorrow' }).click(); await h1('Targets'); await press('+ Match'); await top('3,200'); await tab('Today'); await top('of 2,630 eaten');
-    await page.getByText('Suggest a meal', { exact: true }).click(); await page.locator('[data-key=snack]').click(); await has('About 1,710 calories'); await page.locator('.back').click(); await h1('Today');
+    await page.evaluate(() => { window.realHours = Date.prototype.getHours; Date.prototype.getHours = () => 22; }); await page.getByText('Suggest a meal', { exact: true }).click(); await page.locator('[data-key=snack]').click(); await has('About 1,710 calories'); await page.evaluate(() => { Date.prototype.getHours = window.realHours; }); await page.locator('.back').click(); await h1('Today');
   });
   await check('past days keep their targets when the profile changes', async () => {
     const [profile] = (await store('settings')).filter((s) => s.key === 'profile').map((s) => s.value);
@@ -1300,12 +1301,110 @@ async function targetScreens(t) {
     await page.getByText('Weight this morning').click(); await has('above the weight in your profile'); await page.getByRole('button', { name: /^Use 80/ }).click(); await toast('worked out again'); await tab('Today'); await top('of 2,440');
   });
   await check('backups carry the profile, days and weights, and bad ones are left out', async () => {
-    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 5); assert.equal(data.weights.length, 31); assert.equal(data.profile.offset, -200);
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 6); assert.equal(data.weights.length, 31); assert.equal(data.profile.offset, -200);
     const before = [await store('days'), await store('weights')];
     await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['days', 'weights', 'settings'], 'readwrite'); for (const s of ['days', 'weights', 'settings']) tx.objectStore(s).clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
     await page.reload(); await tab('Settings'); await imp({ ...data, days: [...data.days, { ...data.days[0], date: day(35), targets: { ...data.days[0].targets, carbs: -5 } }], weights: [...data.weights, { date: day(36), kg: 9 }] }); await toast('31 added, 0 updated, 2 unreadable');
     assert.deepEqual([await store('days'), await store('weights')], before); await tab('Today'); await top('of 2,440'); await tab('Settings'); await seen('90-settings');
     await imp({ ...data, profile: { ...data.profile, kg: 5, updatedAt: Date.now() + 10 } }); await toast('Import done'); await tab('Today'); await top('of 2,440');
+  });
+}
+
+// Plan my meals: the picking on its own, many times over because it is partly by chance, then the screens.
+async function planLogic(t) {
+  const { page, url } = t;
+  await page.goto(url);
+  const run = (fn, arg) => page.evaluate(`(async (a) => { const P = await import('./js/plan.js'); const S = await import('./js/suggest.js'); return (${fn})(P, S, a); })(${JSON.stringify(arg ?? null)})`);
+  const days = { rest: { calories: 2220, protein: 150, carbs: 260, fat: 65 }, strength: { calories: 3010, protein: 150, carbs: 455, fat: 65 }, match: { calories: 3800, protein: 190, carbs: 575, fat: 80 }, light: { calories: 1580, protein: 110, carbs: 175, fat: 50 } };
+  const CHECK = `const look = (plan, targets, count) => { const n = P.totalOf(plan); const bad = [];
+    if (plan.length !== count || new Set(plan.map((m) => m.key)).size !== count) bad.push('count');
+    if (Math.abs(n.calories - targets.calories) > targets.calories * 0.07) bad.push('calories ' + n.calories);
+    if (n.protein < targets.protein * 0.92) bad.push('protein ' + n.protein);
+    if (plan.reduce((s, m) => s + (m.scoops ?? 0), 0) > 2 || plan.some((m) => (m.scoops ?? 0) > 1)) bad.push('scoops');
+    for (const m of plan) if (!m.items.every((i) => S.complete(i) && i.source && i.portion)) bad.push(m.name);
+    return bad.length ? [bad.join(), plan.map((m) => m.name).join()] : null; };`;
+  await check('the 60 meals: right number of each, with limits on size', async () => {
+    const r = await run(`async (P, S) => { const all = await S.loadHomeMeals(); const kinds = {}; const bad = [];
+      for (const m of all) { kinds[m.when] = (kinds[m.when] ?? 0) + 1; m.foods.forEach((p) => { if (S.scaled(p, 2.5) > p.most || p.normal > p.most) bad.push(m.name + p.name); }); const n = S.addUp(S.homeItems(m, m.foods.map((p) => p.normal))); if (!m.tip || !S.complete(n) || n.calories < 150 || n.calories > 850) bad.push(m.name); }
+      return { kinds, bad, egg: S.scaled(all.find((m) => /omelette/.test(m.name)).foods[0], 2.5) }; }`);
+    assert.deepEqual(r, { kinds: { morning: 13, main: 39, small: 8 }, bad: [], egg: 5 });
+  });
+  for (const [name, targets] of Object.entries(days)) await check(`plans fit a ${name} day, for 3 to 6 meals`, async () => {
+    const counts = name === 'match' ? [4, 5, 6] : [3, 4, 5, 6];
+    assert.deepEqual(await run(`async (P, S, a) => { ${CHECK} const bad = []; for (const count of a.counts) for (let i = 0; i < 3; i++) { const b = look(await P.planDay({ targets: a.targets, count }), a.targets, count); if (b) bad.push([count, ...b]); } return bad; }`, { targets, counts }), []);
+  });
+  await check('scoops only top up meals that are light on protein, with the label’s numbers', async () => {
+    const r = await run(`async (P, S, a) => { const out = []; for (let i = 0; i < 12; i++) for (const m of await P.planDay({ targets: a, count: 4, powder: { calories: 140, protein: 30, carbs: 1, fat: 1 } })) if (m.scoops) out.push({ without: P.totalOf([{ items: m.items.slice(0, -1) }]).protein, item: m.items.at(-1) }); return out; }`, { calories: 2220, protein: 210, carbs: 200, fat: 65 });
+    assert(r.length > 3); for (const { without, item } of r) { assert(without < 210 / 4 * 0.8 + 0.1); assert.deepEqual([item.name, item.calories, item.protein, item.source], ['Protein powder', 140, 30, 'Your protein powder’s label']); }
+    const spare = await run(`async (P, S, a) => { let n = 0; for (let i = 0; i < 12; i++) { const plan = await P.planDay({ targets: a, count: 4 }); if (plan.some((m) => m.scoops) && P.totalOf(plan).protein - 28 > a.protein) n++; } return n; }`, days.rest); assert.equal(spare, 0);
+    const none = (o) => run('async (P, S, a) => { let n = 0; for (let i = 0; i < 6; i++) for (const m of await P.planDay({ count: 4, ...a })) n += m.scoops ?? 0; return n; }', { targets: { calories: 2220, protein: 210, carbs: 200, fat: 65 }, ...o });
+    assert.equal(await none({ powder: { use: false } }), 0); assert.equal(await none({ never: ['dairy'] }), 0); assert.equal(await none({ never: ['protein powder'] }), 0);
+  });
+  await check('Never suggest, Keep it quick, saved meals, keeping and refitting', async () => {
+    const saved = [{ id: 'a', name: 'My rice bowl', items: [{ name: 'Rice bowl', calories: 700, protein: 45, carbs: 80, fat: 18 }] }, { id: 'b', name: 'Takeout', kind: 'takeaway', items: [{ name: 'X', calories: 700, protein: 45, carbs: 80, fat: 18 }] }, { id: 'c', name: 'Gap', items: [{ name: 'Y', calories: 700, protein: null, carbs: 80, fat: 18 }] }, { id: 'd', name: 'Sub', items: [{ name: 'Subway sub: Chicken', calories: 700, protein: 45, carbs: 80, fat: 18, build: { size: 'six', menu: null, parts: {} } }] }];
+    const r = await run(`async (P, S, a) => { ${CHECK} const home = new Map((await S.loadHomeMeals()).map((m) => [m.id, m])); const t = a.targets; const out = {};
+      const meatless = []; for (let i = 0; i < 4; i++) meatless.push(...await P.planDay({ targets: t, count: 4, never: ['meat', 'fish', 'mushroom'] }));
+      out.meat = meatless.filter((m) => home.get(m.key).foods.some((p) => p.contains.some((c) => ['meat', 'fish'].includes(c)) || /mushroom/.test(p.name))).length;
+      const quick = []; for (let i = 0; i < 4; i++) quick.push(...await P.planDay({ targets: t, count: 5, quick: true, saved: a.saved })); out.slow = quick.filter((m) => !(m.minutes < 15)).length;
+      const others = await P.othersFor({ targets: t, meals: await P.planDay({ targets: t, count: 4 }), at: 2, saved: a.saved }); out.saved = others.filter((m) => m.type === 'saved').map((m) => m.name); out.doubles = new Set(others.map((m) => m.key)).size === others.length;
+      const first = await P.planDay({ targets: t, count: 4 }); first[2].keep = true; const next = await P.planDay({ targets: t, count: 4, before: first, avoid: first.map((m) => m.key) }); out.kept = next[2].key === first[2].key && next[2].keep; out.again = next.filter((m) => first.some((f) => f.key === m.key)).length; out.fits = look(next, t, 4);
+      const fewer = await P.planDay({ targets: t, count: 3, before: first }); out.fewer = fewer.some((m) => m.key === first[2].key);
+      const bigger = await P.refit({ targets: a.big, meals: first }); out.same = bigger.map((m) => m.key).join() === first.map((m) => m.key).join(); out.bigger = P.totalOf(bigger).calories - P.totalOf(first).calories; out.none = await P.planDay({ targets: t, count: 6, never: ['meat', 'fish', 'dairy', 'eggs', 'nuts', 'gluten'] });
+      const list = await P.isAvoided(first[0], ['dairy', 'eggs']); out.avoided = list; return out; }`, { targets: days.rest, big: days.strength, saved });
+    assert.equal(r.meat, 0); assert.equal(r.slow, 0); assert.deepEqual(r.saved, ['My rice bowl']); assert(r.doubles && r.kept && r.fewer && r.same && r.avoided); assert.equal(r.again, 1); assert.equal(r.fits, null); assert(r.bigger > 400, String(r.bigger)); assert.equal(r.none, null);
+  });
+}
+
+async function planScreens(t) {
+  const { page, url, h1, tab, has, toast, shot, imp, noCuts } = t;
+  const press = (name) => page.getByRole('button', { name, exact: true }).click();
+  const seen = async (name) => { await noCuts(name); await t.noSideways(); await shot(name); };
+  const store = (name) => page.evaluate((s) => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const q = r.result.transaction(s).objectStore(s).getAll(); q.onsuccess = () => { r.result.close(); ok(q.result); }; }; }), name);
+  const names = () => page.locator('.planned .name').allInnerTexts();
+  const total = async () => Number((await page.locator('.head .big').innerText()).replace(/,/g, ''));
+  const profile = { male: true, born: day(14710), cm: 180, kg: 80, bodyfat: null, steps: 'unknown', goal: 'slow', proteinPerKg: 1.87, fatPerKg: 0.8, offset: 0, week: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((n) => [n, [STRENGTH]])), presets: {}, since: day(0), settled: day(0), updatedAt: 5 };
+  await page.goto(url);
+  await check('without targets it says so', async () => { await page.goto(url + `#dayplan/${day(0)}`); await h1('Plan My Meals'); await has('needs your daily targets first'); });
+  await check('makes a plan for a chosen number of meals', async () => {
+    await tab('Settings'); await imp({ app: 'calorie-tracker', format: 5, entries: [], profile }); await toast('Import done'); await tab('Today'); await page.getByText('Plan my meals', { exact: true }).click(); await h1('Today’s Meals'); await has('fit 2,630 calories'); await seen('91-plan-start');
+    await press('5'); await press('Make my plan'); await page.locator('.planned li').nth(4).waitFor(); assert.equal(await page.locator('.planned li').count(), 5); assert(Math.abs(await total() - 2630) < 185); await seen('92-plan');
+    assert.equal((await store('entries')).length, 0); assert.equal(await page.getByText(/breakfast(?! burrito)|lunch|dinner/i).count(), 0);
+    await tab('Today'); await page.locator('.month', { hasText: 'Planned' }).waitFor(); assert.equal(await page.locator('.meals li').count(), 5); await has('Today’s meal plan'); await seen('93-plan-today'); await page.getByText('Today’s meal plan').click();
+  });
+  await check('keep, new plan and undo', async () => {
+    await page.locator('.planned li').first().waitFor();
+    const before = await names(); await page.getByRole('button', { name: `Keep ${before[1]}`, exact: true }).click(); await has('Kept'); await press('New plan'); await toast('new plan');
+    const after = await names(); assert.equal(after[1], before[1]); assert.equal(after.filter((n) => before.includes(n)).length, 1); await page.locator('#toast button').click(); await page.waitForFunction((n) => document.querySelector('.planned .name').textContent === n, before[0]); assert.deepEqual(await names(), before);
+    await page.getByText('Change how many meals').click(); await press('4'); await press('New plan'); await page.waitForFunction(() => document.querySelectorAll('.planned li').length === 4); assert((await names()).includes(before[1]));
+  });
+  await check('swaps a meal for a home-made one or a restaurant order', async () => {
+    let list = await names(); await page.locator('.planned li').nth(2).getByText('Swap').click(); await h1('Swap a Meal'); assert.equal(await page.locator('.swaps li').count(), 5); await seen('94-swap'); const first = await page.locator('.swaps .name').first().innerText(); assert(!list.includes(first)); await press('Show me others'); await page.waitForFunction((n) => document.querySelector('.swaps .name').textContent !== n, first);
+    const chosen = await page.locator('.swaps .name').first().innerText(); await page.locator('.swaps a').first().click(); await h1('Today’s Meals'); await toast('Swapped in'); assert.equal((await names())[2], chosen); assert(Math.abs(await total() - 2630) < 210); list = await names();
+    await page.locator('.planned li').nth(3).getByText('Swap').click(); await press('From a restaurant'); await page.locator('.swaps li').nth(2).waitFor(); await page.waitForFunction(() => /Subway|Chipotle|barBURRITO|Pita Pit|Domino|Tim|JJ/.test(document.querySelector('.swaps').textContent)); await seen('95-swap-out'); await page.locator('.swaps a').first().click(); await h1('Today’s Meals'); await toast('Swapped in');
+    assert.deepEqual((await names()).slice(0, 3), list.slice(0, 3)); assert(Math.abs(await total() - 2630) < 260); const [plan] = await store('plans'); assert.equal(plan.meals[3].type, 'takeaway'); assert(plan.meals[3].items[0].source && plan.meals[3].items[0].calories > 0);
+  });
+  await check('says when the day changed, and refits the portions', async () => {
+    const list = await names(); await tab('Today'); await page.locator('.daytype').click(); await press('Rest'); await page.locator('.head').getByText('2,220').waitFor(); await page.getByText('Plan my meals', { exact: true }).click(); await has('have changed since you made this plan'); const before = await total(); await seen('96-refit'); await press('Refit portions'); await toast('Portions changed'); assert(await total() < before); assert.deepEqual(await names(), list); assert.equal(await page.getByText('have changed since').count(), 0);
+  });
+  await check('I ate this: with other amounts, or in one tap, and undo', async () => {
+    const [plan] = await store('plans'); await page.locator('.planned a').first().click(); await h1(plan.meals[0].name); await has('Planned for today'); await seen('97-planned'); await page.locator('.stepper button:not(:disabled)').nth(1).click(); await press('I ate this'); await toast('Added'); await h1('Today’s Meals'); await has('Eaten');
+    const [entry] = await store('entries'); assert.equal(entry.name, plan.meals[0].name); assert(entry.calories > plan.meals[0].items.reduce((s, i) => s + i.calories, 0)); assert.equal(await page.getByRole('button', { name: 'New plan' }).count(), 0); assert.equal(await page.locator('.planned .links').getByText('Keep').count(), 0); await seen('98-eaten');
+    await tab('Today'); await page.locator('.meals li').first().waitFor(); assert.equal(await page.locator('.meals li').count(), 3); await page.locator('.meals li').first().getByRole('button').click(); await toast('Added'); await page.waitForFunction(() => document.querySelectorAll('.meals li').length === 2); assert.equal((await store('entries')).length, 2); await seen('99-half');
+    await page.locator('#toast button').click(); await page.waitForFunction(() => document.querySelectorAll('.meals li').length === 3); await page.locator('.meals li').last().getByRole('button').click(); await page.waitForFunction(() => document.querySelectorAll('.meals li').length === 2); const out = (await store('entries')).find((e) => e.id !== entry.id); assert.equal(out.calories, (await store('plans'))[0].meals[3].items[0].calories);
+  });
+  await check('once food is logged there is no new plan for today, but there is for tomorrow', async () => {
+    await page.getByText('Today’s meal plan').click(); await page.getByText('Remove this plan').click(); await toast('Plan removed'); await has('already logged food for this day'); assert.equal(await page.getByText('Make my plan').count(), 0); await seen('100-too-late'); await tab('Today'); assert.equal(await page.getByText('Plan my meals').count(), 0);
+    await page.goto(url + `#dayplan/${day(0)}`); await page.getByRole('link', { name: 'Tomorrow' }).click(); await h1('Tomorrow’s Meals'); await press('Make my plan'); await page.locator('.planned li').nth(3).waitFor(); assert.equal(await page.getByText('I ate this', { exact: true }).count(), 0);
+    await page.locator('.planned a').first().click(); await has('Planned for tomorrow'); const sum = await page.locator('.sum b').innerText(); await page.locator('.stepper button:not(:disabled)').nth(1).click(); assert.notEqual(await page.locator('.sum b').innerText(), sum); await press('Save these amounts'); await toast('Amounts saved'); assert.equal((await store('entries')).length, 2);
+  });
+  await check('the protein powder is the owner’s, and can be changed or turned off', async () => {
+    await tab('Settings'); await page.getByText('Your protein powder').click(); await h1('Your Protein Powder'); assert.deepEqual(await Promise.all(['calories', 'protein', 'carbs', 'fat'].map((k) => page.locator(`[name=${k}]`).inputValue())), ['135', '28', '2', '2']); await seen('101-powder');
+    await page.locator('[name=protein]').fill(''); await press('Save'); await has('Enter the number on the label'); await page.locator('[name=protein]').fill('25'); await press('Save'); await toast('Protein powder saved'); await page.locator('.filter').click(); await page.waitForTimeout(100); const p = (await store('settings')).find((s) => s.key === 'powder').value; assert.equal(p.protein, 25); assert.equal(p.use, false);
+  });
+  await check('plans and powder are in backups, and bad plans are left out', async () => {
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 6); assert.equal(data.plans.length, 1); assert.equal(data.powder.protein, 25); const before = await store('plans');
+    await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['plans', 'settings'], 'readwrite'); tx.objectStore('plans').clear(); tx.objectStore('settings').delete('powder'); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
+    await imp({ ...data, plans: [...data.plans, { date: day(-3), meals: [{ key: 'x' }] }] }); await toast('1 unreadable'); assert.deepEqual(await store('plans'), before); assert.equal((await store('settings')).find((s) => s.key === 'powder').value.use, false);
   });
 }
 
@@ -1320,7 +1419,7 @@ async function iphone({ page, url, has }) {
   await Promise.all([
     files().catch(() => {}),
     part(browser, logging), part(browser, backups), part(browser, offlineAndUpdates), part(browser, install),
-    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, upgradeFromVersion5), part(browser, upgradeFromVersion10), part(browser, suggestLogic), part(browser, targetSums), part(browser, targetScreens), part(browser, suggestScreens), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, templates), part(browser, calorieBar), part(browser, menus), part(browser, look), part(browser, labelNumbers), part(withCamera, scanning),
+    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, upgradeFromVersion5), part(browser, upgradeFromVersion10), part(browser, suggestLogic), part(browser, targetSums), part(browser, targetScreens), part(browser, planLogic), part(browser, planScreens), part(browser, suggestScreens), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, templates), part(browser, calorieBar), part(browser, menus), part(browser, look), part(browser, labelNumbers), part(withCamera, scanning),
     part(browser, iphone, 'iPhone 13'),
   ]);
   await browser.close(); await withCamera.close(); fs.rmSync(films, { recursive: true });

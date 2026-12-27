@@ -1,4 +1,4 @@
-"""Makes data/meals.json, the home-made meals behind "Suggest a meal". Run it again after changing a meal here or rebuilding the food list.
+"""Makes data/meals.json, the home-made meals behind "Suggest a meal" and "Plan my meals". Run it again after changing a meal here or rebuilding the food list.
 
   python3 -I tools/build_meals.py data/foods.json data/meals.json
 
@@ -97,6 +97,28 @@ FOODS = {
     'chili powder': (177, 'Chili powder', 'chili powder', 'free', ''),
     'curry powder': (183, 'Curry powder', 'curry powder', 'free', ''),
     'cumin': (182, 'Cumin seed', 'cumin', 'free', ''),
+    'paprika': (196, 'Paprika', 'paprika', 'free', ''),
+    'oregano': (195, 'Oregano (ground)', 'dried oregano', 'free', ''),
+    'ginger': (2091, 'Ginger root (raw)', 'fresh ginger', 'free', ''),
+    'lime juice': (1595, 'Lime juice (canned or bottled)', 'lime juice', 'free', ''),
+    'cocoa': (4223, 'Cocoa (powder, unsweetened)', 'unsweetened cocoa', 'free', ''),
+    'maple syrup': (6175, 'Maple syrup (prepackaged)', 'maple syrup', 'whole', ''),
+    'honey': (4294, 'Honey (strained or extracted)', 'honey', 'whole', ''),
+    'pineapple': (5394, 'Pineapple (canned in juice, drained)', 'canned pineapple in juice, drained', 'whole', ''),
+    'cabbage': (2361, 'Cabbage (raw)', 'cabbage', 'whole', ''),
+    'cheddar': (119, 'Cheddar cheese (mild)', 'cheddar', 'whole', 'dairy'),
+    'chicken thigh': (853, 'Chicken thigh (raw, no skin)', 'skinless chicken thigh, raw', 'whole', 'meat'),
+    'pork tenderloin': (1931, 'Pork tenderloin (raw, lean only)', 'pork tenderloin, raw', 'whole', 'meat'),
+    'ground pork': (6119, 'Lean ground pork (raw)', 'lean ground pork, raw', 'whole', 'meat'),
+    'bacon': (1936, 'Bacon (raw)', 'bacon, raw', '', 'meat'),
+    'ham': (1148, 'Ham (cooked, sliced, deli meat)', 'sliced ham (deli)', '', 'meat'),
+    'beef broth': (927, 'Beef broth (ready to serve)', 'beef broth, ready to serve', '', 'meat'),
+    'coconut milk': (2565, 'Coconut milk (canned)', 'canned coconut milk', 'whole', ''),
+    'pesto': (7591, 'Pesto (ready to serve, refrigerated)', 'pesto', '', 'dairy nuts'),
+    'penne': (4516, 'Pasta (dry, whole wheat, spaghetti or macaroni)', 'whole wheat pasta, dry', '', 'gluten'),
+    'english muffin': (3902, 'Multigrain English muffin', 'multigrain English muffin', '', 'gluten'),
+    'naan': (6606, 'Naan bread', 'naan', '', 'gluten dairy'),
+    'burger bun': (3986, 'Hamburger or hot dog bun (multigrain)', 'multigrain burger bun', '', 'gluten'),
     'cinnamon': (178, 'Cinnamon (ground)', 'cinnamon', 'free', ''),
 }
 
@@ -110,47 +132,93 @@ PIECES = {
     'pita': ('1 pita (16.5 cm dia)', 'large pita', 'large pitas', 0.5),
     'tortilla': ('1 tortilla (17.8-20cm dia)', 'medium tortilla', 'medium tortillas', 1),
     'rice cakes': ('1 cake', 'rice cake', 'rice cakes', 1),
+    'english muffin': ('1 muffin', 'muffin', 'muffins', 1),
+    'naan': ('1 small', 'small naan', 'small naans', 0.5),
+    'burger bun': ('1 roll', 'bun', 'buns', 1),
+    'bacon': ('1 medium slice', 'medium slice', 'medium slices', 1),
 }
 
-# (name, rough minutes, {food: grams, or how many for the foods in PIECES}, a tip or '')
+# The most that one meal may hold when it is made bigger, in grams or pieces. A big day is filled by more than eggs or oil.
+MOST = {
+    'egg': 5, 'banana': 2, 'apple': 2, 'bread': 4, 'bagel': 2, 'pita': 2, 'tortilla': 4, 'rice cakes': 5, 'english muffin': 2, 'naan': 2, 'burger bun': 2, 'bacon': 4,
+    'milk': 500, 'greek yogurt': 400, 'cottage cheese': 400, 'feta': 75, 'mozzarella': 100, 'cheddar': 75, 'parmesan': 30, 'butter': 15,
+    'peanut butter': 45, 'almonds': 40, 'walnuts': 40, 'avocado': 120, 'hummus': 100, 'pesto': 50, 'coconut milk': 150, 'maple syrup': 40, 'honey': 40,
+    'olive oil': 15, 'canola oil': 15, 'sesame oil': 10, 'soy sauce': 30, 'lemon juice': 30, 'lime juice': 30, 'garlic': 10, 'ginger': 15, 'mustard': 15, 'cocoa': 15,
+    'chili powder': 8, 'curry powder': 10, 'cumin': 4, 'cinnamon': 3, 'paprika': 5, 'oregano': 3, 'salsa': 150,
+    'chicken breast': 300, 'chicken thigh': 300, 'ground beef': 275, 'ground turkey': 300, 'ground pork': 275, 'pork tenderloin': 300, 'sirloin': 300,
+    'salmon': 275, 'cod': 350, 'shrimp': 300, 'tuna': 240, 'smoked salmon': 120, 'sliced turkey': 200, 'ham': 150, 'tofu': 400,
+    'potato': 700, 'sweet potato': 600, 'white rice': 160, 'brown rice': 160, 'pasta': 175, 'penne': 175, 'egg noodles': 160, 'rice noodles': 130, 'couscous': 150,
+    'oats': 120, 'red lentils': 150, 'chickpeas': 300, 'kidney beans': 300, 'black beans': 240, 'edamame': 250,
+    'broccoli': 250, 'spinach': 150, 'onion': 120, 'cabbage': 250, 'crushed tomatoes': 400,
+}
+
+# (name, rough minutes, {food: grams, or how many for the foods in PIECES}, a short tip)
 MEALS = {
-    'breakfast': [
-        ('Banana peanut butter porridge', 10, {'oats': 50, 'milk': 250, 'banana': 1, 'peanut butter': 15}, ''),
-        ('Greek yogurt bowl with berries and almonds', 5, {'greek yogurt': 250, 'blueberries': 100, 'strawberries': 100, 'oats': 30, 'almonds': 15}, ''),
-        ('Scrambled eggs and tomato on toast', 10, {'egg': 3, 'bread': 2, 'tomato': 100, 'butter': 5}, ''),
+    'morning': [  # eggs, oats and yogurt: a plan starts with one of these
+        ('Banana peanut butter porridge', 10, {'oats': 50, 'milk': 250, 'banana': 1, 'peanut butter': 15}, 'Cook the oats in the milk, then stir in the peanut butter.'),
+        ('Greek yogurt bowl with berries and almonds', 5, {'greek yogurt': 250, 'blueberries': 100, 'strawberries': 100, 'oats': 30, 'almonds': 15}, 'Frozen berries work too.'),
+        ('Scrambled eggs and tomato on toast', 10, {'egg': 3, 'bread': 2, 'tomato': 100, 'butter': 5}, 'Cook the eggs slowly and take them off just before they set.'),
         ('Apple cinnamon overnight oats', 5, {'oats': 50, 'greek yogurt': 150, 'milk': 100, 'apple': 1, 'walnuts': 10, 'cinnamon': 1}, 'Make it the night before.'),
-        ('Spinach, mushroom and feta omelette', 12, {'egg': 3, 'spinach': 50, 'mushrooms': 80, 'feta': 30, 'olive oil': 5}, ''),
-        ('Smoked salmon and cottage cheese bagel', 5, {'bagel': 1, 'smoked salmon': 60, 'cottage cheese': 80, 'cucumber': 50, 'lemon juice': 5}, ''),
-        ('Cottage cheese with fruit and walnuts', 5, {'cottage cheese': 250, 'strawberries': 150, 'banana': 1, 'walnuts': 15}, ''),
-        ('Potato and pepper hash with eggs', 25, {'potato': 250, 'egg': 3, 'red pepper': 100, 'onion': 50, 'olive oil': 5}, ''),
+        ('Spinach, mushroom and feta omelette', 12, {'egg': 3, 'spinach': 50, 'mushrooms': 80, 'feta': 30, 'olive oil': 5}, 'Brown the mushrooms before the eggs go in.'),
+        ('Smoked salmon and cottage cheese bagel', 5, {'bagel': 1, 'smoked salmon': 60, 'cottage cheese': 80, 'cucumber': 50, 'lemon juice': 5}, 'Toast the bagel first so it stays crisp.'),
+        ('Cottage cheese with fruit and walnuts', 5, {'cottage cheese': 250, 'strawberries': 150, 'banana': 1, 'walnuts': 15}, 'Add the walnuts last so they stay crunchy.'),
+        ('Potato and pepper hash with eggs', 25, {'potato': 250, 'egg': 3, 'red pepper': 100, 'onion': 50, 'olive oil': 5}, 'Cut the potato small so it cooks faster.'),
+        ('Breakfast burrito with black beans', 12, {'tortilla': 2, 'egg': 3, 'black beans': 80, 'cheddar': 20, 'salsa': 60}, 'Warm the tortillas first so they don’t crack.'),
+        ('Banana oat cottage cheese pancakes', 14, {'oats': 60, 'cottage cheese': 150, 'egg': 2, 'banana': 1, 'maple syrup': 20, 'canola oil': 5}, 'Blend it all smooth, then fry small ones.'),
+        ('Bacon, egg and cheese muffin', 12, {'english muffin': 1, 'egg': 2, 'bacon': 1, 'cheddar': 20, 'tomato': 60}, 'Put the cheese on the hot egg so it melts.'),
+        ('Chocolate peanut butter overnight oats', 5, {'oats': 60, 'milk': 200, 'greek yogurt': 125, 'cocoa': 8, 'peanut butter': 15, 'honey': 10}, 'Make it the night before.'),
+        ('Eggs in spicy tomato sauce with toast', 20, {'egg': 3, 'crushed tomatoes': 250, 'red pepper': 100, 'onion': 60, 'bread': 2, 'olive oil': 5, 'garlic': 5, 'cumin': 2, 'chili powder': 2}, 'Crack the eggs into the simmering sauce and put a lid on.'),
     ],
-    'lunch': [
-        ('Tuna and chickpea salad', 10, {'tuna': 120, 'chickpeas': 150, 'cucumber': 100, 'tomato': 100, 'onion': 30, 'olive oil': 10, 'lemon juice': 15}, ''),
-        ('Chicken and avocado wrap', 15, {'chicken breast': 130, 'tortilla': 1, 'avocado': 50, 'tomato': 50, 'romaine': 40, 'canola oil': 5}, ''),
-        ('Turkey and avocado sandwich', 5, {'bread': 2, 'sliced turkey': 100, 'avocado': 50, 'tomato': 50, 'romaine': 20, 'mustard': 5}, ''),
-        ('Red lentil and carrot soup', 35, {'red lentils': 90, 'carrot': 100, 'onion': 60, 'crushed tomatoes': 200, 'olive oil': 10, 'garlic': 5, 'cumin': 2}, ''),
-        ('Chicken, brown rice and broccoli bowl', 35, {'chicken breast': 150, 'brown rice': 65, 'broccoli': 150, 'soy sauce': 15, 'sesame oil': 5}, ''),
+    'main': [
+        ('Tuna and chickpea salad', 10, {'tuna': 120, 'chickpeas': 150, 'cucumber': 100, 'tomato': 100, 'onion': 30, 'olive oil': 10, 'lemon juice': 15}, 'Good cold, so it packs well.'),
+        ('Chicken and avocado wrap', 15, {'chicken breast': 130, 'tortilla': 1, 'avocado': 50, 'tomato': 50, 'romaine': 40, 'canola oil': 5}, 'Slice the chicken thin so it cooks fast.'),
+        ('Turkey and avocado sandwich', 5, {'bread': 2, 'sliced turkey': 100, 'avocado': 50, 'tomato': 50, 'romaine': 20, 'mustard': 5}, 'Pack the tomato on its own if you eat it later.'),
+        ('Red lentil and carrot soup', 35, {'red lentils': 90, 'carrot': 100, 'onion': 60, 'crushed tomatoes': 200, 'olive oil': 10, 'garlic': 5, 'cumin': 2}, 'Simmer until the lentils fall apart. It freezes well.'),
+        ('Chicken, brown rice and broccoli bowl', 35, {'chicken breast': 150, 'brown rice': 65, 'broccoli': 150, 'soy sauce': 15, 'sesame oil': 5}, 'Start the rice first, it takes the longest.'),
         ('Baked potato with tuna and corn', 12, {'potato': 350, 'tuna': 100, 'corn': 60, 'greek yogurt': 50, 'mozzarella': 20}, 'Cook the potato in the microwave.'),
-        ('Couscous with chickpeas and feta', 10, {'couscous': 60, 'chickpeas': 100, 'feta': 40, 'cucumber': 100, 'tomato': 100, 'olive oil': 5, 'lemon juice': 15}, ''),
-        ('Boiled egg and hummus pita', 14, {'pita': 1, 'egg': 2, 'hummus': 50, 'carrot': 80, 'cucumber': 80}, ''),
-        ('Shrimp and edamame noodle salad', 14, {'shrimp': 150, 'rice noodles': 50, 'edamame': 75, 'carrot': 60, 'cucumber': 80, 'soy sauce': 15, 'sesame oil': 5, 'lemon juice': 15}, ''),
-    ],
-    'dinner': [
-        ('Baked salmon, potatoes and green beans', 30, {'salmon': 150, 'potato': 250, 'green beans': 150, 'olive oil': 5, 'lemon juice': 10}, ''),
-        ('Spaghetti bolognese', 35, {'ground beef': 125, 'pasta': 75, 'crushed tomatoes': 200, 'onion': 60, 'carrot': 60, 'parmesan': 10, 'garlic': 5}, ''),
-        ('Chicken and vegetable noodle stir-fry', 14, {'chicken breast': 150, 'egg noodles': 65, 'red pepper': 100, 'broccoli': 100, 'soy sauce': 15, 'garlic': 5, 'canola oil': 10}, ''),
-        ('Turkey and bean chili', 35, {'ground turkey': 150, 'kidney beans': 150, 'crushed tomatoes': 200, 'onion': 60, 'red pepper': 80, 'chili powder': 5, 'olive oil': 5}, ''),
-        ('Chickpea and spinach curry with rice', 30, {'chickpeas': 180, 'spinach': 100, 'crushed tomatoes': 200, 'onion': 60, 'white rice': 60, 'curry powder': 5, 'garlic': 5, 'olive oil': 5}, ''),
-        ('Tofu and broccoli stir-fry with rice', 25, {'tofu': 250, 'broccoli': 150, 'red pepper': 100, 'white rice': 60, 'soy sauce': 20, 'garlic': 5, 'canola oil': 5}, ''),
+        ('Couscous with chickpeas and feta', 10, {'couscous': 60, 'chickpeas': 100, 'feta': 40, 'cucumber': 100, 'tomato': 100, 'olive oil': 5, 'lemon juice': 15}, 'Pour boiling water on the couscous, cover it and wait 5 minutes.'),
+        ('Boiled egg and hummus pita', 14, {'pita': 1, 'egg': 2, 'hummus': 50, 'carrot': 80, 'cucumber': 80}, 'Boil the eggs the night before to save time.'),
+        ('Shrimp and edamame noodle salad', 14, {'shrimp': 150, 'rice noodles': 50, 'edamame': 75, 'carrot': 60, 'cucumber': 80, 'soy sauce': 15, 'sesame oil': 5, 'lemon juice': 15}, 'Rinse the noodles in cold water so they don’t stick.'),
+        ('Baked salmon, potatoes and green beans', 30, {'salmon': 150, 'potato': 250, 'green beans': 150, 'olive oil': 5, 'lemon juice': 10}, 'Start the potatoes 15 minutes before the salmon.'),
+        ('Spaghetti bolognese', 35, {'ground beef': 125, 'pasta': 75, 'crushed tomatoes': 200, 'onion': 60, 'carrot': 60, 'parmesan': 10, 'garlic': 5}, 'The sauce freezes well, so make extra.'),
+        ('Chicken and vegetable noodle stir-fry', 14, {'chicken breast': 150, 'egg noodles': 65, 'red pepper': 100, 'broccoli': 100, 'soy sauce': 15, 'garlic': 5, 'canola oil': 10}, 'Cut everything before you turn on the heat.'),
+        ('Turkey and bean chili', 35, {'ground turkey': 150, 'kidney beans': 150, 'crushed tomatoes': 200, 'onion': 60, 'red pepper': 80, 'chili powder': 5, 'olive oil': 5}, 'Even better the next day. It freezes well.'),
+        ('Chickpea and spinach curry with rice', 30, {'chickpeas': 180, 'spinach': 100, 'crushed tomatoes': 200, 'onion': 60, 'white rice': 60, 'curry powder': 5, 'garlic': 5, 'olive oil': 5}, 'Fry the curry powder for a minute before the tomatoes go in.'),
+        ('Tofu and broccoli stir-fry with rice', 25, {'tofu': 250, 'broccoli': 150, 'red pepper': 100, 'white rice': 60, 'soy sauce': 20, 'garlic': 5, 'canola oil': 5}, 'Pat the tofu dry so it browns.'),
         ('Sirloin steak, sweet potato and salad', 14, {'sirloin': 180, 'sweet potato': 300, 'spinach': 50, 'tomato': 100, 'olive oil': 10}, 'Cook the sweet potato in the microwave.'),
-        ('Baked cod, potatoes and peas', 30, {'cod': 200, 'potato': 300, 'peas': 120, 'butter': 10, 'lemon juice': 10}, ''),
-        ('Black bean and cheese quesadillas', 12, {'tortilla': 2, 'black beans': 120, 'mozzarella': 60, 'red pepper': 60, 'salsa': 60}, ''),
+        ('Baked cod, potatoes and peas', 30, {'cod': 200, 'potato': 300, 'peas': 120, 'butter': 10, 'lemon juice': 10}, 'The cod is done when it flakes with a fork.'),
+        ('Black bean and cheese quesadillas', 12, {'tortilla': 2, 'black beans': 120, 'mozzarella': 60, 'red pepper': 60, 'salsa': 60}, 'Use a dry pan on medium heat until the cheese melts.'),
+        ('Chicken burrito bowl', 30, {'chicken breast': 150, 'white rice': 60, 'black beans': 100, 'corn': 50, 'salsa': 80, 'avocado': 40, 'romaine': 40, 'lime juice': 10, 'cumin': 2}, 'Cook extra chicken and rice for another day.'),
+        ('Beef and broccoli rice bowl', 25, {'sirloin': 150, 'broccoli': 200, 'white rice': 70, 'soy sauce': 20, 'honey': 10, 'garlic': 5, 'ginger': 5, 'sesame oil': 5}, 'Slice the steak thin and cook it hot and fast.'),
+        ('Burger bowl with potatoes', 30, {'ground beef': 140, 'potato': 300, 'romaine': 80, 'tomato': 100, 'onion': 30, 'cheddar': 15, 'mustard': 10, 'paprika': 2}, 'Cut the potatoes small and roast them until crisp.'),
+        ('Salmon, avocado and cucumber rice bowl', 25, {'salmon': 140, 'white rice': 70, 'cucumber': 100, 'avocado': 40, 'edamame': 50, 'soy sauce': 15, 'lime juice': 10}, 'Add the avocado and cucumber last, so they stay cold.'),
+        ('Turkey taco bowl', 25, {'ground turkey': 150, 'white rice': 60, 'corn': 60, 'salsa': 100, 'romaine': 60, 'cheddar': 20, 'chili powder': 5, 'cumin': 2}, 'Brown the turkey well before the spices go in.'),
+        ('Pork egg roll bowl', 20, {'ground pork': 130, 'cabbage': 200, 'carrot': 60, 'white rice': 65, 'soy sauce': 20, 'garlic': 5, 'ginger': 5}, 'Like the filling of an egg roll, over rice. There is no egg in it.'),
+        ('Chicken fried rice', 25, {'chicken breast': 130, 'white rice': 70, 'egg': 1, 'peas': 80, 'carrot': 60, 'soy sauce': 20, 'canola oil': 5, 'garlic': 5}, 'Cold leftover rice fries best.'),
+        ('Pineapple ginger chicken with rice', 25, {'chicken breast': 160, 'pineapple': 120, 'red pepper': 100, 'white rice': 65, 'soy sauce': 20, 'ginger': 8, 'garlic': 5, 'canola oil': 5}, 'Add the pineapple at the end so it keeps its shape.'),
+        ('Chicken pesto pasta', 20, {'chicken breast': 140, 'penne': 80, 'pesto': 25, 'spinach': 60, 'tomato': 100}, 'Stir in the pesto off the heat.'),
+        ('Cheesy turkey pasta bake', 40, {'ground turkey': 130, 'penne': 75, 'crushed tomatoes': 200, 'spinach': 60, 'mozzarella': 40, 'garlic': 5, 'oregano': 1}, 'Take the pasta out a little early, it keeps cooking in the oven.'),
+        ('Beef noodle soup', 25, {'sirloin': 150, 'rice noodles': 70, 'beef broth': 500, 'cabbage': 80, 'carrot': 60, 'ginger': 8, 'garlic': 5, 'lime juice': 15, 'soy sauce': 10}, 'Slice the steak very thin; the hot broth cooks it.'),
+        ('Peanut chicken noodles', 20, {'chicken breast': 140, 'egg noodles': 65, 'peanut butter': 25, 'cabbage': 80, 'carrot': 60, 'soy sauce': 15, 'lime juice': 15, 'honey': 5, 'garlic': 5}, 'Loosen the peanut butter with a spoon of hot noodle water.'),
+        ('Pork and apple skillet with potatoes', 30, {'pork tenderloin': 160, 'apple': 1, 'potato': 300, 'onion': 60, 'cabbage': 80, 'mustard': 10, 'olive oil': 10}, 'Let the pork rest a few minutes before you slice it.'),
+        ('Roast chicken thighs with sweet potato', 40, {'chicken thigh': 180, 'sweet potato': 300, 'broccoli': 150, 'olive oil': 10, 'paprika': 2, 'garlic': 5}, 'Everything goes on one tray.'),
+        ('Steak fajitas', 20, {'sirloin': 150, 'tortilla': 2, 'red pepper': 120, 'onion': 80, 'salsa': 60, 'greek yogurt': 30, 'canola oil': 5, 'lime juice': 10, 'chili powder': 3, 'cumin': 2}, 'Use a very hot pan and don’t crowd it.'),
+        ('Coconut shrimp curry with rice', 25, {'shrimp': 200, 'coconut milk': 80, 'white rice': 70, 'red pepper': 100, 'spinach': 60, 'curry powder': 5, 'garlic': 5, 'ginger': 5}, 'Add the shrimp last, they only need a few minutes.'),
+        ('Maple mustard salmon with potatoes', 30, {'salmon': 150, 'potato': 280, 'broccoli': 150, 'maple syrup': 15, 'mustard': 10}, 'Mix the maple syrup and mustard, then brush it on before baking.'),
+        ('Chicken naan pizza', 20, {'naan': 1, 'chicken breast': 110, 'crushed tomatoes': 60, 'mozzarella': 40, 'red pepper': 60, 'spinach': 20, 'oregano': 1}, 'Cook the chicken first, then bake until the cheese bubbles.'),
+        ('Turkey burger', 20, {'ground turkey': 150, 'burger bun': 1, 'cheddar': 20, 'tomato': 60, 'romaine': 30, 'onion': 20, 'mustard': 10}, 'Press a dent in the middle so it stays flat.'),
+        ('Fish tacos with slaw', 20, {'cod': 180, 'tortilla': 3, 'cabbage': 100, 'greek yogurt': 40, 'avocado': 40, 'lime juice': 15, 'canola oil': 5, 'chili powder': 2}, 'Mix the slaw first so it softens while the fish cooks.'),
+        ('Ham, cheddar and apple toastie', 10, {'bread': 2, 'ham': 75, 'cheddar': 30, 'apple': 1, 'mustard': 5}, 'Slice the apple thin so it warms through.'),
     ],
-    'snack': [
-        ('Apple with peanut butter', 3, {'apple': 1, 'peanut butter': 20}, ''),
-        ('Greek yogurt with raspberries', 3, {'greek yogurt': 175, 'raspberries': 100}, ''),
-        ('Cottage cheese and tomato rice cakes', 5, {'rice cakes': 2, 'cottage cheese': 120, 'tomato': 60}, ''),
+    'small': [
+        ('Apple with peanut butter', 3, {'apple': 1, 'peanut butter': 20}, 'Easy to take with you.'),
+        ('Greek yogurt with raspberries', 3, {'greek yogurt': 175, 'raspberries': 100}, 'Frozen raspberries work too.'),
+        ('Cottage cheese and tomato rice cakes', 5, {'rice cakes': 2, 'cottage cheese': 120, 'tomato': 60}, 'Put it together just before you eat, so it stays crisp.'),
         ('Warm edamame', 5, {'edamame': 150}, 'Add a pinch of salt.'),
+        ('Banana berry smoothie', 5, {'milk': 250, 'banana': 1, 'strawberries': 100, 'greek yogurt': 100}, 'Frozen berries make it cold and thick.'),
+        ('Peanut butter, banana and honey toast', 5, {'bread': 1, 'peanut butter': 15, 'banana': 0.5, 'honey': 5}, 'Good an hour or two before training.'),
+        ('Cottage cheese with pineapple', 3, {'cottage cheese': 175, 'pineapple': 120}, 'Canned pineapple in juice works too.'),
+        ('Milk and banana shake', 3, {'milk': 300, 'banana': 1}, 'A frozen banana makes it thicker.'),
     ],
 }
 
@@ -178,20 +246,22 @@ for when, rows in MEALS.items():
         items = []
         for key, much in parts.items():
             if key not in FOODS: fail(f'{name}: no food called {key}')
-            if not much > 0: fail(f'{name}: {key} has no amount')
+            if not 0 < much <= MOST.get(key, 1e9): fail(f'{name}: {key} has no amount, or more than MOST allows')
             used[key] = True
             items.append([FOODS[key][0], round(much * ONE[key], 1) if key in PIECES else much] + ([much] if key in PIECES else []))
         kinds = [FOODS[key][3] for key in parts]
         meals.append({
             'id': ident, 'name': name, 'when': when, 'minutes': minutes, 'quick': minutes < 15, 'easy': sum(k != 'free' for k in kinds) <= 5,
-            'whole': all(kinds), 'foods': items, **({'tip': tip} if tip else {}),
+            'whole': all(kinds), 'foods': items, 'tip': tip,
         })
 
-if [len(rows) for rows in MEALS.values()] != [8, 9, 9, 4]: fail('there should be 8 breakfasts, 9 lunches, 9 dinners and 4 snacks')
+if [len(rows) for rows in MEALS.values()] != [13, 39, 8]: fail('there should be 13 morning meals, 39 mains and 8 small ones')
+if len({code for code, *_ in FOODS.values()}) != len(FOODS): fail('two foods share a number')
+if set(MOST) - set(FOODS): fail(f'MOST names foods that are not used: {set(MOST) - set(FOODS)}')
 if set(FOODS) - set(used): fail(f'not used in any meal: {", ".join(set(FOODS) - set(used))}')
 
-# food number: [name shown, 1 if it counts as whole food, 1 if it is oil or seasoning, what it contains, one piece: [grams, one, several, step]]
-foods = {code: [shown, int(kind == 'whole'), int(kind == 'free'), contains.split(), *([[ONE[key], *PIECES[key][1:]]] if key in PIECES else [])]
+# food number: [name shown, 1 if it counts as whole food, 1 if it is oil or seasoning, what it contains, one piece: [grams, one, several, step] or null, the most in one meal or null]
+foods = {code: [shown, int(kind == 'whole'), int(kind == 'free'), contains.split(), [ONE[key], *PIECES[key][1:]] if key in PIECES else None, MOST.get(key)]
          for key, (code, _, shown, kind, contains) in FOODS.items()}
 with open(out, 'w') as f:
     f.write('{"foods":{\n' + ',\n'.join(f'"{k}":{json.dumps(v, ensure_ascii=False)}' for k, v in foods.items()) + '\n},\n"meals":[\n'
