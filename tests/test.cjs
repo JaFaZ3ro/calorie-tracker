@@ -64,14 +64,14 @@ async function part(browser, run, device = 'Pixel 5') {
     imp: (data) => page.locator('input[type=file]').setInputFiles({ name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(typeof data === 'string' ? data : JSON.stringify(data)) }),
     // Opens the boxes for typing numbers, if they are tucked away. Version 1 had no such row.
     byHand: async () => { if (await page.locator('.manual:not([open]) summary').count()) await page.locator('.manual summary').click(); },
-    noCuts: async (where) => assert.deepEqual(await page.evaluate(() => {
+    noCuts: async (where) => { const list = await page.evaluate(() => {
       const cut = [...document.querySelectorAll('main *, .tabs *')].filter((el) => el.clientWidth > 1 && getComputedStyle(el).overflowX !== 'visible' && el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent || el.name);
       for (const el of document.querySelectorAll('main h1, main span, main b, main p, main button, main a, .tabs a')) {
         const b = el.getBoundingClientRect();
         if (b.width > 1 && (b.left < -1 || b.right > innerWidth + 1 || el.scrollWidth > el.clientWidth + 1 && getComputedStyle(el).display !== 'inline')) cut.push(el.textContent);
       }
       return cut;
-    }), [], where),
+    }); assert.deepEqual(list, [], `${where}: ${list.join(' | ')}`); },
     addFood: async (item) => {
       await t.tab('Add Food'); await t.byHand();
       for (const [k, v] of Object.entries(item)) await page.locator(`main [name=${k}]`).fill(String(v));
@@ -740,7 +740,7 @@ async function suggestScreens(t) {
   await check('backups carry the choices and marks, and importing never drops a word', async () => {
     await tab('Saved Meals'); await page.locator('.meals').getByText('Rice bowl').click(); await h1('Change Meal'); await press('Home-made'); await seen('71-mark'); await press('Save meal'); await toast('Saved Rice bowl');
     await tab('Settings'); const [file] = await Promise.all([page.waitForEvent('download'), press('Export Backup')]); const saved = JSON.parse(fs.readFileSync(await file.path(), 'utf8'));
-    assert.equal(saved.format, 8); assert.deepEqual(saved.leaveOut.never, ['mushrooms', 'eggs', 'fish']); assert.deepEqual(saved.leaveOut.closed, ['dominos']); assert.equal(saved.meals.find((m) => m.id === 'm1').kind, 'home');
+    assert.equal(saved.format, 9); assert.deepEqual(saved.leaveOut.never, ['mushrooms', 'eggs', 'fish']); assert.deepEqual(saved.leaveOut.closed, ['dominos']); assert.equal(saved.meals.find((m) => m.id === 'm1').kind, 'home');
     const now = async () => { const v = (await stored('settings')).find((s) => s.key === 'leaveOut')?.value; return v && [v.closed, v.never]; };
     const imp = async (d) => { await t.imp({ app: 'calorie-tracker', entries: [], ...d }); await toast('Import done'); await page.evaluate(() => { document.getElementById('toast').hidden = true; document.getElementById('toast').textContent = ''; }); };
     for (const format of [1, 2, 3]) { await imp({ format }); assert.deepEqual(await now(), [['dominos'], ['mushrooms', 'eggs', 'fish']]); } // old backups know nothing about it
@@ -750,7 +750,7 @@ async function suggestScreens(t) {
     await imp({ format: 4, leaveOut: { closed: 'x', never: [null, 7, '  ', { a: 1 }], updatedAt: 'x' } }); assert.deepEqual((await now())[1], ['mushrooms', 'eggs', 'fish', 'olive']);
     await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['settings', 'meals'], 'readwrite'); tx.objectStore('settings').delete('leaveOut'); tx.objectStore('meals').clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
     await imp(saved); assert.deepEqual(await now(), [['dominos'], ['mushrooms', 'eggs', 'fish']]); assert.equal((await stored('meals')).find((m) => m.id === 'm1').kind, 'home'); // onto an empty phone
-    await t.imp({ ...saved, format: 9 }); await toast('newer version');
+    await t.imp({ ...saved, format: 10 }); await toast('newer version');
   });
   await check('works offline', async () => {
     await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await page.waitForFunction(() => navigator.serviceWorker.controller);
@@ -1182,7 +1182,7 @@ async function scanning(t) {
   await check('scanned foods are in backups, and Open Food Facts is credited', async () => {
     await tab('Settings'); assert.equal(await page.getByRole('link', { name: 'Open Food Facts' }).getAttribute('href'), 'https://world.openfoodfacts.org'); await has('Open Database License');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
-    assert.equal(data.format, 8); assert.equal(data.scanned.length, 5); assert.equal(data.entries.length, 7);
+    assert.equal(data.format, 9); assert.equal(data.scanned.length, 5); assert.equal(data.entries.length, 7);
     await page.evaluate(() => new Promise((r) => { const q = indexedDB.open('calorie-tracker'); q.onsuccess = () => { const tx = q.result.transaction('scanned', 'readwrite'); tx.objectStore('scanned').clear(); tx.oncomplete = () => { q.result.close(); r(); }; }; }));
     await t.imp({ ...data, scanned: [...data.scanned, { id: 'x', name: 'Bad' }] }); await toast('5 added, 0 updated, 1 unreadable'); await byNumber('0055000198592'); await h1('Corner store soup');
   });
@@ -1303,7 +1303,7 @@ async function targetScreens(t) {
     await page.getByText('Weight this morning').click(); await has('above the weight in your profile'); await page.getByRole('button', { name: /^Use 80/ }).click(); await toast('worked out again'); await tab('Today'); await top('of 2,440');
   });
   await check('backups carry the profile, days and weights, and bad ones are left out', async () => {
-    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 8); assert.equal(data.weights.length, 31); assert.equal(data.profile.offset, -200);
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 9); assert.equal(data.weights.length, 31); assert.equal(data.profile.offset, -200);
     const before = [await store('days'), await store('weights')];
     await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['days', 'weights', 'settings'], 'readwrite'); for (const s of ['days', 'weights', 'settings']) tx.objectStore(s).clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
     await page.reload(); await tab('Settings'); await imp({ ...data, days: [...data.days, { ...data.days[0], date: day(35), targets: { ...data.days[0].targets, carbs: -5 } }], weights: [...data.weights, { date: day(36), kg: 9 }] }); await toast('31 added, 0 updated, 2 unreadable');
@@ -1413,17 +1413,17 @@ async function planScreens(t) {
     await page.locator('[name=protein]').fill(''); await press('Save'); await has('Enter the number on the label'); await page.locator('[name=protein]').fill('25'); await press('Save'); await toast('Protein powder saved'); await page.locator('.filter').click(); await page.waitForTimeout(100); const p = (await store('settings')).find((s) => s.key === 'powder').value; assert.equal(p.protein, 25); assert.equal(p.use, false);
   });
   await check('plans and powder are in backups, and bad plans are left out', async () => {
-    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 8); assert.equal(data.plans.length, 1); assert.equal(data.powder.protein, 25); const before = await store('plans');
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 9); assert.equal(data.plans.length, 1); assert.equal(data.powder.protein, 25); const before = await store('plans');
     await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['plans', 'settings'], 'readwrite'); tx.objectStore('plans').clear(); tx.objectStore('settings').delete('powder'); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
     await imp({ ...data, plans: [...data.plans, { date: day(-3), meals: [{ key: 'x' }] }] }); await toast('1 unreadable'); assert.deepEqual(await store('plans'), before); assert.equal((await store('settings')).find((s) => s.key === 'powder').value.use, false);
   });
 }
 
-// Breakfast, lunch, dinner and snacks on Today: where food goes, dragging it by touch, and what is behind Details.
+// Meal 1, Meal 2 and so on: where food goes, dragging it by touch, and what is behind Details.
 async function sections(t) {
   const { page, url, h1, tab, has, toast, shot, noCuts, context } = t;
   const at = (hour, back = 0) => { const d = new Date(); d.setDate(d.getDate() - back); d.setHours(hour, 0, 0, 0); return d.getTime(); };
-  const names = async () => Object.fromEntries(await page.locator('.daypart').evaluateAll((els) => els.map((el) => [el.querySelector('h2').textContent, [...el.querySelectorAll('.name')].map((n) => n.textContent)])));
+  const names = async () => Object.fromEntries(await page.locator('.daypart:not(.another)').evaluateAll((els) => els.map((el) => [el.querySelector('h2').textContent, [...el.querySelectorAll('.name')].map((n) => n.textContent)])));
   const stored = () => page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const q = r.result.transaction('entries').objectStore('entries').getAll(); q.onsuccess = () => { r.result.close(); ok(q.result); }; }; }));
   const seen = async (name) => { await noCuts(name); await t.noSideways(); await shot(name); };
   const old = (id, name, hour, back = 0) => ({ ...food(id, name, 300, 20, 30, 10, null, back), createdAt: at(hour, back), portion: '1 bowl' });
@@ -1433,39 +1433,59 @@ async function sections(t) {
   await page.clock.setFixedTime(new Date(at(13)));
   await check('older food is sorted by when it was added, and only if that is known', async () => {
     await page.goto(url + '#settings'); await h1('Settings'); await t.imp({ app: 'calorie-tracker', format: 6, targets: SAMPLE.targets, entries: [old('1', 'Porridge with a very long name, berries and quite a few chopped walnuts', 8), old('2', 'Wrap', 12), old('3', 'Yesterday’s soup', 9, 1), { ...food('4', 'Typed in later', 200, 1, 1, 1, null, 0) }] }); await toast('4 added'); await tab('Today');
-    await page.locator('.daypart li').first().waitFor(); assert.deepEqual(await names(), { 'Not sorted yet': ['Typed in later'], Breakfast: ['Porridge with a very long name, berries and quite a few chopped walnuts'], Lunch: ['Wrap'], Dinner: [], Snacks: [] }); await seen('110-sections');
+    await page.locator('.daypart li').first().waitFor(); assert.deepEqual(await names(), { 'Not sorted yet': ['Typed in later'], 'Meal 1': ['Porridge with a very long name, berries and quite a few chopped walnuts'], 'Meal 2': ['Wrap'], 'Meal 3': [] }); await seen('110-sections');
   });
   await check('only the name shows until Details is opened', async () => {
-    assert.equal(await page.locator('.daypart').getByText(/Protein|1 bowl/).count(), 0); const button = page.getByRole('button', { name: 'Details of Wrap' }); await button.click(); await has('Protein 20, Carbs 30, Fat 10'); await has('1 bowl'); assert.equal(await button.getAttribute('aria-expanded'), 'true'); await seen('111-details'); await button.click(); assert.equal(await page.locator('.more:visible').count(), 0);
+    assert.equal(await page.locator('.daypart li').getByText(/Protein|1 bowl/).count(), 0); const button = page.getByRole('button', { name: 'Details of Wrap' }); await button.click(); await has('Protein 20, Carbs 30, Fat 10'); await has('1 bowl'); assert.equal(await button.getAttribute('aria-expanded'), 'true'); await seen('111-details'); await button.click(); assert.equal(await page.locator('.more:visible').count(), 0);
   });
   await check('a food is dragged by touch to another section, and undo puts it back', async () => {
-    const [x, y] = await grip('Wrap'); const to = await page.locator('[data-section=breakfast]').boundingBox(); await touch('touchStart', x, y); await touch('touchMove', x, y - 20); await touch('touchMove', x + 5, to.y + 30); await page.locator('[data-section=breakfast].over').waitFor(); await shot('112-drag'); await touch('touchEnd');
-    await toast('Moved to breakfast'); assert.equal((await names()).Breakfast.length, 2); assert.equal((await names()).Lunch.length, 0); assert.equal(await page.locator('.ghost').count(), 0); assert.equal((await stored()).find((e) => e.id === '2').section, 'breakfast');
-    await page.locator('#toast button').click(); await page.waitForFunction(() => document.querySelector('[data-section=lunch] .name')); assert.equal((await names()).Breakfast.length, 1);
+    const [x, y] = await grip('Wrap'); const to = await page.locator('[data-section="1"]').boundingBox(); await touch('touchStart', x, y); await touch('touchMove', x, y - 20); await touch('touchMove', x + 5, to.y + 30); await page.locator('[data-section="1"].over').waitFor(); await shot('112-drag'); await touch('touchEnd');
+    await toast('Moved to Meal 1'); assert.equal((await names())['Meal 1'].length, 2); assert.equal((await names())['Meal 2'].length, 0); assert.equal(await page.locator('.ghost').count(), 0); assert.equal((await stored()).find((e) => e.id === '2').section, 1);
+    await page.locator('#toast button').click(); await page.waitForFunction(() => document.querySelector('[data-section="2"] .name')); assert.equal((await names())['Meal 1'].length, 1);
   });
   await check('holding a food near the bottom scrolls to sections off the screen', async () => {
     await page.setViewportSize({ width: 320, height: 480 }); await page.evaluate(() => scrollTo(0, 0)); const [x, y] = await grip('Typed in later'); const before = await page.evaluate(() => scrollY); const dock = await page.locator('.dock').boundingBox(); await touch('touchStart', x, y); await touch('touchMove', x, y + 15); await touch('touchMove', x, dock.y - 5);
-    await page.waitForFunction((n) => scrollY > n + 60, before); await page.locator('[data-section=snacks].over').waitFor(); await shot('113-small'); await touch('touchEnd'); await toast('Moved to snacks'); assert(!('Not sorted yet' in await names())); await noCuts('small phone'); await page.setViewportSize({ width: 393, height: 727 });
+    await page.waitForFunction((n) => scrollY > n + 60, before); await page.locator('[data-section="4"].over').waitFor(); await shot('113-small'); await touch('touchEnd'); await toast('Moved to Meal 4'); assert(!('Not sorted yet' in await names())); await noCuts('small phone'); await page.setViewportSize({ width: 393, height: 727 });
   });
   await check('tapping the dots offers the sections, without dragging', async () => {
-    await page.getByRole('button', { name: 'Move Typed in later' }).click(); await page.getByRole('group', { name: 'Move to' }).waitFor(); await seen('114-move'); await page.getByRole('button', { name: 'Dinner', exact: true }).click(); await toast('Moved to dinner'); assert.deepEqual((await names()).Dinner, ['Typed in later']);
+    await page.getByRole('button', { name: 'Move Typed in later' }).click(); await page.getByRole('group', { name: 'Move to' }).waitFor(); await seen('114-move'); await page.getByRole('button', { name: 'Meal 3', exact: true }).click(); await toast('Moved to Meal 3'); assert.deepEqual((await names())['Meal 3'], ['Typed in later']);
   });
   await check('a drag that is broken off moves nothing', async () => {
-    const [x, y] = await grip('Wrap'); await touch('touchStart', x, y); await touch('touchMove', x, y - 60); await page.locator('.ghost').waitFor(); await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }); await page.waitForFunction(() => !document.querySelector('.ghost, .moving, .lifted')); assert.deepEqual((await names()).Lunch, ['Wrap']);
+    const [x, y] = await grip('Wrap'); await touch('touchStart', x, y); await touch('touchMove', x, y - 60); await page.locator('.ghost').waitFor(); await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }); await page.waitForFunction(() => !document.querySelector('.ghost, .moving, .lifted')); assert.deepEqual((await names())['Meal 2'], ['Wrap']);
   });
-  await check('the + adds to its own section; Add food goes by the time', async () => {
-    await page.getByRole('link', { name: 'Add food to snacks' }).click(); await h1('Add Food'); await has('Adding to snacks'); await t.byHand(); await page.locator('main [name=name]').fill('Nuts'); await page.locator('main [name=calories]').fill('150'); await page.locator('main [type=submit]').click(); await toast('Added Nuts'); await page.locator('[data-section=snacks]').getByText('Nuts').waitFor();
-    await page.getByRole('link', { name: 'Add food to dinner' }).click(); await h1('Add Food'); await page.locator('main [name=name]').fill('banana'); await page.locator('.results .list a').first().click(); await page.locator('form button[type=submit]').click(); await toast('Added'); await page.locator('[data-section=dinner]').getByText(/banana/i).first().waitFor();
-    await page.getByRole('link', { name: 'Add food to dinner' }).click(); await h1('Add Food'); await tab('Today'); await t.addFood({ name: 'Plain', calories: 100 }); await page.locator('[data-section=lunch]').getByText('Plain').waitFor(); // 1 in the afternoon
+  await check('the + adds to its own section; Add food joins the meal of the last hour', async () => {
+    await page.getByRole('button', { name: 'Add a meal' }).click();
+    await page.getByRole('link', { name: 'Add food to Meal 4' }).click(); await h1('Add Food'); await has('Adding to Meal 4'); await t.byHand(); await page.locator('main [name=name]').fill('Nuts'); await page.locator('main [name=calories]').fill('150'); await page.locator('main [type=submit]').click(); await toast('Added Nuts'); await page.locator('[data-section="4"]').getByText('Nuts').waitFor();
+    await page.clock.setFixedTime(new Date(at(13) + 300000)); await page.getByRole('link', { name: 'Add food to Meal 3' }).click(); await h1('Add Food'); await page.locator('main [name=name]').fill('banana'); await page.locator('.results .list a').first().click(); await page.locator('form button[type=submit]').click(); await toast('Added'); await page.locator('[data-section="3"]').getByText(/banana/i).first().waitFor();
+    await page.getByRole('link', { name: 'Add food to Meal 3' }).click(); await h1('Add Food'); await tab('Today'); await t.addFood({ name: 'Plain', calories: 100 }); await page.locator('[data-section="3"]').getByText('Plain').waitFor(); // with the banana just added
   });
   await check('changing a food keeps its section, on other days too', async () => {
-    await page.getByRole('link', { name: 'Edit Nuts' }).click(); await h1('Edit Food'); await page.locator('[name=calories]').fill('160'); await page.getByText('Save changes').click(); await page.locator('[data-section=snacks]').getByText('Nuts').waitFor(); assert.equal((await stored()).find((e) => e.name === 'Nuts').calories, 160);
-    await tab('History'); await page.getByText('Yesterday', { exact: true }).click(); await h1('Yesterday'); assert.deepEqual((await names()).Breakfast, ['Yesterday’s soup']); await page.getByRole('link', { name: 'Add food to lunch' }).click(); await h1('Add Food'); await t.byHand(); await page.locator('main [name=name]').fill('Toast'); await page.locator('main [name=calories]').fill('90'); await page.locator('main [type=submit]').click(); await h1('Yesterday'); await page.locator('[data-section=lunch]').getByText('Toast').waitFor();
+    await page.getByRole('link', { name: 'Edit Nuts' }).click(); await h1('Edit Food'); await page.locator('[name=calories]').fill('160'); await page.getByText('Save changes').click(); await page.locator('[data-section="4"]').getByText('Nuts').waitFor(); assert.equal((await stored()).find((e) => e.name === 'Nuts').calories, 160);
+    await tab('History'); await page.getByText('Yesterday', { exact: true }).click(); await h1('Yesterday'); assert.deepEqual((await names())['Meal 1'], ['Yesterday’s soup']); await page.getByRole('link', { name: 'Add food to Meal 2' }).click(); await h1('Add Food'); await t.byHand(); await page.locator('main [name=name]').fill('Toast'); await page.locator('main [name=calories]').fill('90'); await page.locator('main [type=submit]').click(); await h1('Yesterday'); await page.locator('[data-section="2"]').getByText('Toast').waitFor();
   });
   await check('sections are in backups, and wrong ones are left out', async () => {
-    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 8); assert.equal(data.entries.find((e) => e.name === 'Nuts').section, 'snacks');
-    await t.imp({ ...data, entries: [{ ...data.entries.find((e) => e.name === 'Nuts'), id: 'n1' }, { ...data.entries.find((e) => e.name === 'Nuts'), id: 'n2', section: 'brunch' }] }); await toast('2 added'); const list = await stored(); assert.equal(list.find((e) => e.id === 'n1').section, 'snacks'); assert(!('section' in list.find((e) => e.id === 'n2')));
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 9); assert.equal(data.entries.find((e) => e.name === 'Nuts').section, 4);
+    await t.imp({ ...data, entries: [{ ...data.entries.find((e) => e.name === 'Nuts'), id: 'n1' }, { ...data.entries.find((e) => e.name === 'Nuts'), id: 'n2', section: 13 }] }); await toast('2 added'); const list = await stored(); assert.equal(list.find((e) => e.id === 'n1').section, 4); assert(!('section' in list.find((e) => e.id === 'n2')));
   });
+  await check('each meal adds up its calories and macros', async () => {
+    await page.goto(url + '#settings'); await h1('Settings'); const mk = (id, section, x) => ({ ...food(id.replace(' ', ''), id, 400, 30, 40.4, 12, null, 3), section, ...x }); await t.imp({ app: 'calorie-tracker', format: 9, entries: [mk('Rice', 1), mk('Stew', 1), mk('Tea', 2, { calories: 5, protein: null, carbs: null, fat: null }), mk('Old snack', 'snacks')] }); await toast('4 added'); await page.goto(url + '#day/' + day(3)); await page.locator('.tally').first().waitFor();
+    assert.deepEqual(await page.locator('.tally').allInnerTexts(), ['800 calories Protein 60, Carbs 81, Fat 24', '5 calories', '400 calories Protein 30, Carbs 40, Fat 12']); assert.deepEqual((await names())['Meal 4'], ['Old snack']); await seen('115-tally');
+  });
+  await check('a meal can be added and removed, and food can be dropped on a new one', async () => {
+    await page.goto(url + '#day/' + day(5)); await page.getByText('Nothing logged').waitFor(); assert.deepEqual(Object.keys(await names()), ['Meal 1', 'Meal 2', 'Meal 3']); await page.getByRole('button', { name: 'Add a meal' }).click(); await page.getByRole('heading', { name: 'Meal 4' }).waitFor(); await page.reload(); await page.getByRole('heading', { name: 'Meal 4' }).waitFor(); await seen('116-added'); await page.getByRole('button', { name: 'Remove Meal 4' }).click(); await page.getByRole('heading', { name: 'Meal 4' }).waitFor({ state: 'detached' });
+    await page.goto(url + '#day/' + day(3)); await page.getByRole('button', { name: 'Move Tea' }).click(); await page.getByRole('button', { name: 'New meal', exact: true }).click(); await toast('Moved to Meal 5'); assert.deepEqual((await names())['Meal 5'], ['Tea']);
+    const [x, y] = await grip('Old snack'); await touch('touchStart', x, y); await touch('touchMove', x, y + 15); const to = await page.locator('.another').boundingBox(); await touch('touchMove', x, to.y + 20); await page.locator('.another.over').waitFor(); await touch('touchEnd'); await toast('Moved to Meal 6'); assert.deepEqual((await names())['Meal 6'], ['Old snack']);
+  });
+  await check('a meal on the day is saved as a saved meal, and the day stays as it was', async () => {
+    const before = JSON.stringify(await stored()); await page.getByRole('button', { name: 'Save Meal 1 as a saved meal' }).click(); await h1('Save Meal'); await has('Total: 800 calories'); assert.equal(await page.getByText('Add to today').count(), 0); await page.getByText('Save meal', { exact: true }).click(); await has('Enter a name'); await page.locator('main [name=name]').fill('Rice and stew'); await seen('117-save'); await page.getByText('Save meal', { exact: true }).click(); await toast('Saved Rice and stew');
+    await page.locator('.tally').first().waitFor(); assert(page.url().endsWith(day(3))); assert.equal(JSON.stringify(await stored()), before);
+    await page.getByRole('button', { name: 'Save Meal 1 as a saved meal' }).click(); await h1('Save Meal'); await page.getByText('Discard meal').click(); await page.locator('.tally').first().waitFor(); await tab('Saved Meals'); await has('Rice and stew');
+  });
+  await check('food goes to the next meal after an hour, and joins the same one before that', async () => {
+    const add = async (name) => { await t.addFood({ name, calories: 50 }); await toast(`Added ${name}`); return sectionNow(name); }; const sectionNow = async (name) => (await stored()).find((e) => e.name === name).section;
+    await page.clock.setFixedTime(new Date(at(8) + 86400000)); await tab('Today'); await page.reload(); await h1('Today'); assert.equal(await add('First'), 1); assert.equal(await add('With it'), 1); await page.clock.setFixedTime(new Date(new Date(at(12)).setDate(new Date().getDate() + 1))); assert.equal(await add('Second'), 2);
+  });
+  await check('meals fit a very small phone', async () => { await page.setViewportSize({ width: 320, height: 640 }); await page.goto(url + '#day/' + day(3)); await page.locator('.tally').first().waitFor(); await page.waitForTimeout(300); await seen('118-small'); });
 }
 
 // Other days: swiping, the calendar behind the date, and where the training sits.
