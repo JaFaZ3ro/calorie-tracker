@@ -20,7 +20,7 @@
 "2213":["fresh spinach", 1, 0, [], null, 150],
 "2460":["tomato", 1, 0, [], null, null],
 "4736":["canned crushed tomatoes", 1, 0, [], null, 400],
-"2399":["mushrooms", 1, 0, [], null, null],
+"2399":["mushrooms", 1, 0, [], null, 250],
 "2484":["red pepper", 1, 0, [], null, null],
 "2401":["onion", 1, 0, [], null, 120],
 "2380":["carrot", 1, 0, [], null, null],
@@ -93,6 +93,9 @@
 "3902":["multigrain English muffin", 0, 0, ["gluten"], [66, "muffin", "muffins", 1], 2],
 "6606":["naan", 0, 0, ["gluten", "dairy"], [90, "small naan", "small naans", 0.5], 2],
 "3986":["multigrain burger bun", 0, 0, ["gluten"], [43, "bun", "buns", 1], 2],
+"1990":["asparagus", 1, 0, [], null, 300],
+"2385":["cauliflower", 1, 0, [], null, 400],
+"2225":["zucchini", 1, 0, [], null, 400],
 "178":["cinnamon", 0, 1, [], null, 3]
 },
 "meals":[
@@ -109,6 +112,9 @@
 {"id": "home-bacon-egg-and-cheese-muffin", "name": "Bacon, egg and cheese muffin", "when": "morning", "minutes": 12, "quick": true, "easy": true, "whole": false, "foods": [[3902, 66, 1], [125, 105.2, 2], [1936, 22.7, 1], [119, 20], [2460, 60]], "tip": "Put the cheese on the hot egg so it melts."},
 {"id": "home-chocolate-peanut-butter-overnight-oats", "name": "Chocolate peanut butter overnight oats", "when": "morning", "minutes": 5, "quick": true, "easy": true, "whole": true, "foods": [[1464, 60], [61, 200], [7469, 125], [4223, 8], [6289, 15], [4294, 10]], "tip": "Make it the night before."},
 {"id": "home-eggs-in-spicy-tomato-sauce-with-toast", "name": "Eggs in spicy tomato sauce with toast", "when": "morning", "minutes": 20, "quick": false, "easy": true, "whole": false, "foods": [[125, 157.8, 3], [4736, 250], [2484, 100], [2401, 60], [4067, 72, 2], [422, 5], [2394, 5], [182, 2], [177, 2]], "tip": "Crack the eggs into the simmering sauce and put a lid on."},
+{"id": "home-ham-cheddar-and-pepper-omelette", "name": "Ham, cheddar and pepper omelette", "when": "morning", "minutes": 10, "quick": true, "easy": true, "whole": false, "foods": [[125, 157.8, 3], [1148, 60], [119, 25], [2484, 50], [118, 5]], "tip": "Soften the pepper before the eggs go in."},
+{"id": "home-smoked-salmon-scramble-with-asparagus", "name": "Smoked salmon scramble with asparagus", "when": "morning", "minutes": 12, "quick": true, "easy": true, "whole": false, "foods": [[125, 157.8, 3], [3050, 60], [1990, 120], [118, 5]], "tip": "Fold the salmon in at the end so it stays soft."},
+{"id": "home-bacon-and-eggs-with-spinach-and-avocado", "name": "Bacon and eggs with spinach and avocado", "when": "morning", "minutes": 14, "quick": true, "easy": true, "whole": false, "foods": [[125, 157.8, 3], [1936, 45.3, 2], [2213, 60], [1511, 50]], "tip": "Wilt the spinach in the pan after the bacon."},
 {"id": "home-tuna-and-chickpea-salad", "name": "Tuna and chickpea salad", "when": "main", "minutes": 10, "quick": true, "easy": true, "whole": true, "foods": [[3081, 120], [7061, 150], [2363, 100], [2460, 100], [2401, 30], [422, 10], [1590, 15]], "tip": "Good cold, so it packs well."},
 {"id": "home-chicken-and-avocado-wrap", "name": "Chicken and avocado wrap", "when": "main", "minutes": 15, "quick": false, "easy": true, "whole": false, "foods": [[841, 130], [4049, 49, 1], [1511, 50], [2460, 50], [2116, 40], [451, 5]], "tip": "Slice the chicken thin so it cooks fast."},
 {"id": "home-turkey-and-avocado-sandwich", "name": "Turkey and avocado sandwich", "when": "main", "minutes": 5, "quick": true, "easy": true, "whole": false, "foods": [[4067, 72, 2], [5702, 100], [1511, 50], [2460, 50], [2116, 20], [4970, 5]], "tip": "Pack the tomato on its own if you eat it later."},
@@ -148,6 +154,14 @@
 {"id": "home-turkey-burger", "name": "Turkey burger", "when": "main", "minutes": 20, "quick": false, "easy": false, "whole": false, "foods": [[815, 150], [3986, 43, 1], [119, 20], [2460, 60], [2116, 30], [2401, 20], [4970, 10]], "tip": "Press a dent in the middle so it stays flat."},
 {"id": "home-fish-tacos-with-slaw", "name": "Fish tacos with slaw", "when": "main", "minutes": 20, "quick": false, "easy": true, "whole": false, "foods": [[3194, 180], [4049, 147, 3], [2361, 100], [7469, 40], [1511, 40], [1595, 15], [451, 5], [177, 2]], "tip": "Mix the slaw first so it softens while the fish cooks."},
 {"id": "home-ham-cheddar-and-apple-toastie", "name": "Ham, cheddar and apple toastie", "when": "main", "minutes": 10, "quick": true, "easy": true, "whole": false, "foods": [[4067, 72, 2], [1148, 75], [119, 30], [1696, 149, 1], [4970, 5]], "tip": "Slice the apple thin so it warms through."},
+{"id": "home-chicken-avocado-and-feta-salad", "name": "Chicken, avocado and feta salad", "when": "main", "minutes": 14, "quick": true, "easy": true, "whole": true, "foods": [[841, 170], [2116, 100], [1511, 60], [108, 30], [2363, 80], [422, 10], [1590, 10]], "tip": "Leftover chicken works well here."},
+{"id": "home-cheeseburger-lettuce-wraps", "name": "Cheeseburger lettuce wraps", "when": "main", "minutes": 14, "quick": true, "easy": true, "whole": true, "foods": [[2683, 180], [2116, 80], [119, 30], [2460, 60], [2401, 20], [4970, 10]], "tip": "Use the biggest lettuce leaves, two at a time."},
+{"id": "home-baked-salmon-with-asparagus-and-feta", "name": "Baked salmon with asparagus and feta", "when": "main", "minutes": 20, "quick": false, "easy": true, "whole": true, "foods": [[3182, 180], [1990, 200], [108, 25], [422, 5], [1590, 10]], "tip": "It all goes on one tray."},
+{"id": "home-steak-with-mushrooms-and-green-beans", "name": "Steak with mushrooms and green beans", "when": "main", "minutes": 14, "quick": true, "easy": true, "whole": true, "foods": [[6143, 220], [2399, 120], [2370, 120], [118, 10], [422, 5], [2394, 5]], "tip": "Fry the mushrooms in the steak pan while the steak rests."},
+{"id": "home-zucchini-noodles-with-turkey-and-tomato-sauce", "name": "Zucchini noodles with turkey and tomato sauce", "when": "main", "minutes": 20, "quick": false, "easy": true, "whole": true, "foods": [[815, 190], [2225, 200], [4736, 100], [40, 20], [422, 10], [2394, 5], [195, 1]], "tip": "Warm the zucchini for only a minute or two, or it goes watery."},
+{"id": "home-roast-chicken-thighs-with-cauliflower", "name": "Roast chicken thighs with cauliflower", "when": "main", "minutes": 40, "quick": false, "easy": true, "whole": true, "foods": [[853, 220], [2385, 220], [40, 15], [422, 12], [196, 2], [2394, 5]], "tip": "Add the parmesan for the last 10 minutes."},
+{"id": "home-garlic-butter-shrimp-with-zucchini", "name": "Garlic butter shrimp with zucchini", "when": "main", "minutes": 12, "quick": true, "easy": true, "whole": true, "foods": [[3211, 220], [2225, 200], [118, 10], [422, 8], [40, 15], [2394, 5], [1590, 10]], "tip": "The shrimp are done as soon as they turn pink."},
+{"id": "home-coconut-chicken-curry-with-cauliflower", "name": "Coconut chicken curry with cauliflower", "when": "main", "minutes": 25, "quick": false, "easy": true, "whole": true, "foods": [[841, 180], [2565, 100], [2385, 180], [2213, 60], [451, 5], [183, 5], [2394, 5], [2091, 5]], "tip": "Cut the cauliflower small so it cooks in the sauce."},
 {"id": "home-apple-with-peanut-butter", "name": "Apple with peanut butter", "when": "small", "minutes": 3, "quick": true, "easy": true, "whole": true, "foods": [[1696, 149, 1], [6289, 20]], "tip": "Easy to take with you."},
 {"id": "home-greek-yogurt-with-raspberries", "name": "Greek yogurt with raspberries", "when": "small", "minutes": 3, "quick": true, "easy": true, "whole": true, "foods": [[7469, 175], [1747, 100]], "tip": "Frozen raspberries work too."},
 {"id": "home-cottage-cheese-and-tomato-rice-cakes", "name": "Cottage cheese and tomato rice cakes", "when": "small", "minutes": 5, "quick": true, "easy": true, "whole": false, "foods": [[4124, 18, 2], [120, 120], [2460, 60]], "tip": "Put it together just before you eat, so it stays crisp."},
@@ -155,5 +169,8 @@
 {"id": "home-banana-berry-smoothie", "name": "Banana berry smoothie", "when": "small", "minutes": 5, "quick": true, "easy": true, "whole": true, "foods": [[61, 250], [1704, 118, 1], [1749, 100], [7469, 100]], "tip": "Frozen berries make it cold and thick."},
 {"id": "home-peanut-butter-banana-and-honey-toast", "name": "Peanut butter, banana and honey toast", "when": "small", "minutes": 5, "quick": true, "easy": true, "whole": false, "foods": [[4067, 36, 1], [6289, 15], [1704, 59.0, 0.5], [4294, 5]], "tip": "Good an hour or two before training."},
 {"id": "home-cottage-cheese-with-pineapple", "name": "Cottage cheese with pineapple", "when": "small", "minutes": 3, "quick": true, "easy": true, "whole": true, "foods": [[120, 175], [5394, 120]], "tip": "Canned pineapple in juice works too."},
-{"id": "home-milk-and-banana-shake", "name": "Milk and banana shake", "when": "small", "minutes": 3, "quick": true, "easy": true, "whole": true, "foods": [[61, 300], [1704, 118, 1]], "tip": "A frozen banana makes it thicker."}
+{"id": "home-milk-and-banana-shake", "name": "Milk and banana shake", "when": "small", "minutes": 3, "quick": true, "easy": true, "whole": true, "foods": [[61, 300], [1704, 118, 1]], "tip": "A frozen banana makes it thicker."},
+{"id": "home-avocado-with-tuna-and-lemon", "name": "Avocado with tuna and lemon", "when": "small", "minutes": 5, "quick": true, "easy": true, "whole": true, "foods": [[3081, 80], [1511, 75], [1590, 5]], "tip": "Mash it all together, or fill the avocado half."},
+{"id": "home-boiled-eggs-with-cucumber-and-feta", "name": "Boiled eggs with cucumber and feta", "when": "small", "minutes": 12, "quick": true, "easy": true, "whole": true, "foods": [[125, 105.2, 2], [2363, 80], [108, 20]], "tip": "Boil a few eggs at once; they keep for days in the fridge."},
+{"id": "home-cheddar-almonds-and-cucumber", "name": "Cheddar, almonds and cucumber", "when": "small", "minutes": 3, "quick": true, "easy": true, "whole": true, "foods": [[119, 35], [2534, 15], [2363, 80]], "tip": "Easy to pack."}
 ]}

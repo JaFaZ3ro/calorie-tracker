@@ -119,6 +119,9 @@ FOODS = {
     'english muffin': (3902, 'Multigrain English muffin', 'multigrain English muffin', '', 'gluten'),
     'naan': (6606, 'Naan bread', 'naan', '', 'gluten dairy'),
     'burger bun': (3986, 'Hamburger or hot dog bun (multigrain)', 'multigrain burger bun', '', 'gluten'),
+    'asparagus': (1990, 'Asparagus (raw)', 'asparagus', 'whole', ''),
+    'cauliflower': (2385, 'Cauliflower (raw)', 'cauliflower', 'whole', ''),
+    'zucchini': (2225, 'Zucchini (raw)', 'zucchini', 'whole', ''),
     'cinnamon': (178, 'Cinnamon (ground)', 'cinnamon', 'free', ''),
 }
 
@@ -149,7 +152,7 @@ MOST = {
     'salmon': 275, 'cod': 350, 'shrimp': 300, 'tuna': 240, 'smoked salmon': 120, 'sliced turkey': 200, 'ham': 150, 'tofu': 400,
     'potato': 700, 'sweet potato': 600, 'white rice': 160, 'brown rice': 160, 'pasta': 175, 'penne': 175, 'egg noodles': 160, 'rice noodles': 130, 'couscous': 150,
     'oats': 120, 'red lentils': 150, 'chickpeas': 300, 'kidney beans': 300, 'black beans': 240, 'edamame': 250,
-    'broccoli': 250, 'spinach': 150, 'onion': 120, 'cabbage': 250, 'crushed tomatoes': 400,
+    'broccoli': 250, 'spinach': 150, 'onion': 120, 'cabbage': 250, 'crushed tomatoes': 400, 'asparagus': 300, 'cauliflower': 400, 'zucchini': 400, 'mushrooms': 250,
 }
 
 # (name, rough minutes, {food: grams, or how many for the foods in PIECES}, a short tip)
@@ -168,6 +171,10 @@ MEALS = {
         ('Bacon, egg and cheese muffin', 12, {'english muffin': 1, 'egg': 2, 'bacon': 1, 'cheddar': 20, 'tomato': 60}, 'Put the cheese on the hot egg so it melts.'),
         ('Chocolate peanut butter overnight oats', 5, {'oats': 60, 'milk': 200, 'greek yogurt': 125, 'cocoa': 8, 'peanut butter': 15, 'honey': 10}, 'Make it the night before.'),
         ('Eggs in spicy tomato sauce with toast', 20, {'egg': 3, 'crushed tomatoes': 250, 'red pepper': 100, 'onion': 60, 'bread': 2, 'olive oil': 5, 'garlic': 5, 'cumin': 2, 'chili powder': 2}, 'Crack the eggs into the simmering sauce and put a lid on.'),
+        # low in carbs
+        ('Ham, cheddar and pepper omelette', 10, {'egg': 3, 'ham': 60, 'cheddar': 25, 'red pepper': 50, 'butter': 5}, 'Soften the pepper before the eggs go in.'),
+        ('Smoked salmon scramble with asparagus', 12, {'egg': 3, 'smoked salmon': 60, 'asparagus': 120, 'butter': 5}, 'Fold the salmon in at the end so it stays soft.'),
+        ('Bacon and eggs with spinach and avocado', 14, {'egg': 3, 'bacon': 2, 'spinach': 60, 'avocado': 50}, 'Wilt the spinach in the pan after the bacon.'),
     ],
     'main': [
         ('Tuna and chickpea salad', 10, {'tuna': 120, 'chickpeas': 150, 'cucumber': 100, 'tomato': 100, 'onion': 30, 'olive oil': 10, 'lemon juice': 15}, 'Good cold, so it packs well.'),
@@ -209,6 +216,15 @@ MEALS = {
         ('Turkey burger', 20, {'ground turkey': 150, 'burger bun': 1, 'cheddar': 20, 'tomato': 60, 'romaine': 30, 'onion': 20, 'mustard': 10}, 'Press a dent in the middle so it stays flat.'),
         ('Fish tacos with slaw', 20, {'cod': 180, 'tortilla': 3, 'cabbage': 100, 'greek yogurt': 40, 'avocado': 40, 'lime juice': 15, 'canola oil': 5, 'chili powder': 2}, 'Mix the slaw first so it softens while the fish cooks.'),
         ('Ham, cheddar and apple toastie', 10, {'bread': 2, 'ham': 75, 'cheddar': 30, 'apple': 1, 'mustard': 5}, 'Slice the apple thin so it warms through.'),
+        # low in carbs
+        ('Chicken, avocado and feta salad', 14, {'chicken breast': 170, 'romaine': 100, 'avocado': 60, 'feta': 30, 'cucumber': 80, 'olive oil': 10, 'lemon juice': 10}, 'Leftover chicken works well here.'),
+        ('Cheeseburger lettuce wraps', 14, {'ground beef': 180, 'romaine': 80, 'cheddar': 30, 'tomato': 60, 'onion': 20, 'mustard': 10}, 'Use the biggest lettuce leaves, two at a time.'),
+        ('Baked salmon with asparagus and feta', 20, {'salmon': 180, 'asparagus': 200, 'feta': 25, 'olive oil': 5, 'lemon juice': 10}, 'It all goes on one tray.'),
+        ('Steak with mushrooms and green beans', 14, {'sirloin': 220, 'mushrooms': 120, 'green beans': 120, 'butter': 10, 'olive oil': 5, 'garlic': 5}, 'Fry the mushrooms in the steak pan while the steak rests.'),
+        ('Zucchini noodles with turkey and tomato sauce', 20, {'ground turkey': 190, 'zucchini': 200, 'crushed tomatoes': 100, 'parmesan': 20, 'olive oil': 10, 'garlic': 5, 'oregano': 1}, 'Warm the zucchini for only a minute or two, or it goes watery.'),
+        ('Roast chicken thighs with cauliflower', 40, {'chicken thigh': 220, 'cauliflower': 220, 'parmesan': 15, 'olive oil': 12, 'paprika': 2, 'garlic': 5}, 'Add the parmesan for the last 10 minutes.'),
+        ('Garlic butter shrimp with zucchini', 12, {'shrimp': 220, 'zucchini': 200, 'butter': 10, 'olive oil': 8, 'parmesan': 15, 'garlic': 5, 'lemon juice': 10}, 'The shrimp are done as soon as they turn pink.'),
+        ('Coconut chicken curry with cauliflower', 25, {'chicken breast': 180, 'coconut milk': 100, 'cauliflower': 180, 'spinach': 60, 'canola oil': 5, 'curry powder': 5, 'garlic': 5, 'ginger': 5}, 'Cut the cauliflower small so it cooks in the sauce.'),
     ],
     'small': [
         ('Apple with peanut butter', 3, {'apple': 1, 'peanut butter': 20}, 'Easy to take with you.'),
@@ -219,6 +235,10 @@ MEALS = {
         ('Peanut butter, banana and honey toast', 5, {'bread': 1, 'peanut butter': 15, 'banana': 0.5, 'honey': 5}, 'Good an hour or two before training.'),
         ('Cottage cheese with pineapple', 3, {'cottage cheese': 175, 'pineapple': 120}, 'Canned pineapple in juice works too.'),
         ('Milk and banana shake', 3, {'milk': 300, 'banana': 1}, 'A frozen banana makes it thicker.'),
+        # low in carbs
+        ('Avocado with tuna and lemon', 5, {'tuna': 80, 'avocado': 75, 'lemon juice': 5}, 'Mash it all together, or fill the avocado half.'),
+        ('Boiled eggs with cucumber and feta', 12, {'egg': 2, 'cucumber': 80, 'feta': 20}, 'Boil a few eggs at once; they keep for days in the fridge.'),
+        ('Cheddar, almonds and cucumber', 3, {'cheddar': 35, 'almonds': 15, 'cucumber': 80}, 'Easy to pack.'),
     ],
 }
 
@@ -255,7 +275,7 @@ for when, rows in MEALS.items():
             'whole': all(kinds), 'foods': items, 'tip': tip,
         })
 
-if [len(rows) for rows in MEALS.values()] != [13, 39, 8]: fail('there should be 13 morning meals, 39 mains and 8 small ones')
+if [len(rows) for rows in MEALS.values()] != [16, 47, 11]: fail('there should be 16 morning meals, 47 mains and 11 small ones')
 if len({code for code, *_ in FOODS.values()}) != len(FOODS): fail('two foods share a number')
 if set(MOST) - set(FOODS): fail(f'MOST names foods that are not used: {set(MOST) - set(FOODS)}')
 if set(FOODS) - set(used): fail(f'not used in any meal: {", ".join(set(FOODS) - set(used))}')
