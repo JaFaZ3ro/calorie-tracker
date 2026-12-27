@@ -133,7 +133,7 @@ const detailLines = (e) => [e.portion && h('div', { class: 'detail' }, e.portion
 
 async function dayScreen(date) {
   const isToday = date === dayKey();
-  const [entries, plan, planned] = await Promise.all([db.entriesOn(date), planOn(date), isToday && db.getPlan(date)]);
+  const [entries, plan, planned, next] = await Promise.all([db.entriesOn(date), planOn(date), isToday && db.getPlan(date), isToday && db.getPlan(tomorrow())]);
   const { targets, profile } = plan;
   const weight = isToday && profile && await weightTrend();
   const weighed = weight && weight.weights.find((w) => w.date === date);
@@ -155,7 +155,7 @@ async function dayScreen(date) {
         h('span', { class: 'cal' }, whole(e.calories))))))
       : h('p', { class: 'empty soft' }, isToday ? 'Nothing logged yet today. Add your first food below.' : 'Nothing logged on this day.'),
     entries.length > 0 && h('p', { class: 'empty soft' }, 'Tap a food to change or delete it.'),
-    ...(isToday ? plannedToday(planned, entries, targets) : []),
+    ...(isToday ? plannedToday(planned, entries, targets, next) : []),
     weight && h('a', { class: 'open weigh', href: '#weight' }, weighed ? `Weight this morning: ${kilos(weighed.kg)}` : 'Log your morning weight'),
     h('div', { class: 'dock' }, isToday && h('a', { class: 'btn', href: '#suggest' }, 'Suggest a meal'), h('a', { class: 'btn main', href: isToday ? '#add' : `#add/${date}` }, isToday ? 'Add food' : 'Add food to this day')),
   ];
@@ -1470,9 +1470,9 @@ const onlyNumbers = (t) => Object.fromEntries(NUMBERS.map((k) => [k, t[k] ?? nul
 
 // A day's plan and what has been eaten from it. A planned meal counts as eaten while the food logged from it is still there.
 async function mealPlan(date) {
-  const [{ targets }, plan, entries, last, powder, out, saved] = await Promise.all([planOn(date), db.getPlan(date), db.entriesOn(date), db.getSetting('mealPlan'), db.getSetting('powder'), db.getSetting('leaveOut'), db.allMeals()]);
+  const [day, plan, entries, last, powder, out, saved] = await Promise.all([planOn(date), db.getPlan(date), db.entriesOn(date), db.getSetting('mealPlan'), db.getSetting('powder'), db.getSetting('leaveOut'), db.allMeals()]);
   const logged = new Set(entries.map((e) => e.id));
-  return { targets, plan, entries, wish: { count: 4, quick: false, ...last }, eaten: (m) => logged.has(m.eaten), with: { powder, saved, never: out?.never ?? [] }, closed: out?.closed ?? [] };
+  return { day, targets: day.targets, plan, entries, wish: { count: 4, quick: false, ...last }, eaten: (m) => logged.has(m.eaten), with: { powder, saved, never: out?.never ?? [] }, closed: out?.closed ?? [] };
 }
 const putPlan = (plan) => db.putPlan({ ...plan, updatedAt: Date.now() });
 
@@ -1498,19 +1498,22 @@ const wholeLine = (n) => macroLine(Object.fromEntries(NUMBERS.map((k) => [k, n[k
 const plannedText = (m) => `${m.minutes ? `About ${m.minutes} minutes: ` : ''}${m.items.map((i) => (m.type === 'home' ? `${inBrackets(i.name)} ${i.portion.replace(', in water or stirred in', '')}` : i.name)).join(', ')}`;
 
 // On Today: the way in before anything is eaten, then what is still planned.
-function plannedToday(plan, entries, targets) {
-  if (!plan) return !entries.length && targets?.calories > 0 ? [h('a', { class: 'open', href: `#dayplan/${dayKey()}` }, 'Plan my meals')] : [];
+function plannedToday(plan, entries, targets, next) {
+  const ahead = targets?.calories > 0 && h('a', { class: 'open', href: `#dayplan/${tomorrow()}` }, next ? 'Tomorrow’s meal plan' : 'Plan tomorrow’s meals');
+  if (!plan) return !targets?.calories ? [] : entries.length ? [ahead] : [h('a', { class: 'open', href: `#dayplan/${dayKey()}` }, 'Plan my meals'), next && ahead];
   const logged = new Set(entries.map((e) => e.id));
   const rest = plan.meals.map((m, at) => [m, at]).filter(([m]) => !logged.has(m.eaten));
   return [
     rest.length > 0 && h('h2', { class: 'month' }, 'Planned'),
     rest.length > 0 && h('ul', { class: 'list meals' }, rest.map(([m, at]) => { const n = totalOf([m]); return h('li', {},
       h('a', { href: `#planned/${plan.date}/${at}` }, h('span', { class: 'name' }, m.name), h('div', { class: 'detail' }, `${whole(n.calories)} calories. ${wholeLine(n)}`)), ateButton(plan, at, true)); })),
-    h('a', { class: 'open', href: `#dayplan/${plan.date}` }, 'Today’s meal plan')];
+    h('a', { class: 'open', href: `#dayplan/${plan.date}` }, 'Today’s meal plan'), ahead];
 }
 
 async function dayPlanScreen(date) {
-  const { targets, plan, entries, wish, eaten, with: what } = await mealPlan(date);
+  const found = await mealPlan(date);
+  const { plan, entries, wish, eaten, with: what } = found;
+  let { day, targets } = found; // both change when the training does
   if (!targets?.calories) return noTargets('Plan My Meals', 'A plan is made to fit your day');
   const started = entries.length > 0; // a plan is made before the day starts, not halfway through
   const make = guard(async (event) => {
@@ -1538,31 +1541,76 @@ async function dayPlanScreen(date) {
   const near = (by) => shiftDay(date, by);
   const days = h('div', { class: 'btns pair' }, near(-1) >= dayKey() && h('a', { class: 'btn', href: `#dayplan/${near(-1)}` }, dayLabel(near(-1))), near(1) <= shiftDay(dayKey(), 14) && h('a', { class: 'btn', href: `#dayplan/${near(1)}` }, dayLabel(near(1))));
 
-  if (!plan) return [
-    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, mealsTitle(date)), h('p', { class: 'soft' }, `A full day to fit ${whole(targets.calories)} calories. ${aimText(targets)}.`)),
-    started ? h('p', { class: 'note' }, 'You’ve already logged food for this day. A plan covers a whole day, so make one before you start eating. You can plan tomorrow now.')
-      : h('div', { class: 'wishes' }, h('section', {}, h('h2', {}, 'How many meals'), pick, h('p', { class: 'soft' }, 'With 5 or 6, one or two are smaller.')), h('section', {}, quick)),
-    !started && h('div', { style: 'margin-top:1.25rem;border-top:1px solid var(--line)' }, h('a', { class: 'open', href: '#powder' }, 'Your protein powder'), h('a', { class: 'open', href: '#settings/suggest' }, 'Foods to leave out')),
-    days,
-    started ? date === dayKey() && h('div', { class: 'dock' }, h('a', { class: 'btn main', href: '#suggest' }, 'Suggest one meal')) : h('div', { class: 'dock' }, h('button', { class: 'btn main', type: 'button', onclick: make }, 'Make my plan')),
-  ];
+  // What the owner will train that day. It changes this day only, and the targets follow at once.
+  const trainingTitle = h('span', {});
+  const trainingNotes = h('div', {});
+  const setTraining = async (change) => {
+    const { profile } = day;
+    day = { profile, ...dayFrom(profile, date, { ...day, ...change }) };
+    targets = day.targets;
+    const { profile: _, ...record } = day;
+    await db.putDay({ ...record, updatedAt: Date.now() });
+    showTargets();
+  };
+  const training = day.calc && h('div', {}, sessionEditor(day.profile, day.sessions, (sessions) => setTraining({ sessions, custom: true })), trainingNotes);
+  const showTraining = () => {
+    trainingTitle.textContent = `Training: ${day.calc ? small(dayTitle(day.sessions)) : ''}`;
+    trainingNotes.replaceChildren(...[
+      ownText(day.own) && h('p', { class: 'note' }, `${ownText(day.own)}. Training doesn’t change numbers you set yourself. `, h('a', { href: `#plan/${date}` }, 'Change them')),
+      shortText(day) && h('p', { class: 'note' }, shortText(day)),
+      day.custom ? h('button', { type: 'button', class: 'x', onclick: guard(async () => { await setTraining({ custom: false }); dirty = false; await refresh(); toast('Back to your weekly schedule'); }, 'Not saved. Try again.') }, 'Use my weekly schedule for this day')
+        : h('p', { class: 'soft' }, 'This is from your weekly schedule. Changes here are for this day only.'),
+    ].filter(Boolean));
+  };
+  let showTargets = showTraining;
+
+  const aim = h('p', { class: 'soft', 'aria-live': 'polite' });
+  if (!plan) {
+    showTargets = () => { showTraining(); aim.textContent = `${day.calc ? `${dayTitle(day.sessions)}. ` : ''}A full day to fit ${whole(targets.calories)} calories. ${aimText(targets)}.`; };
+    showTargets();
+    return [
+      h('div', { class: 'head' }, h('h1', { tabindex: -1 }, mealsTitle(date)), aim),
+      started ? h('p', { class: 'note' }, 'You’ve already logged food for this day. A plan covers a whole day, so make one before you start eating. You can plan tomorrow now.')
+        : h('div', { class: 'wishes' }, h('section', {}, h('h2', {}, 'Training'), training || h('a', { class: 'open', href: '#profile' }, 'Set up targets that follow your training')),
+          h('section', {}, h('h2', {}, 'How many meals'), pick, h('p', { class: 'soft' }, 'With 5 or 6, one or two are smaller.')), h('section', {}, quick)),
+      !started && h('div', { style: 'margin-top:1.25rem;border-top:1px solid var(--line)' }, h('a', { class: 'open', href: '#powder' }, 'Your protein powder'), h('a', { class: 'open', href: '#settings/suggest' }, 'Foods to leave out')),
+      days,
+      started ? date === dayKey() && h('div', { class: 'dock' }, h('a', { class: 'btn main', href: '#suggest' }, 'Suggest one meal')) : h('div', { class: 'dock' }, h('button', { class: 'btn main', type: 'button', onclick: make }, 'Make my plan')),
+    ];
+  }
 
   const total = totalOf(plan.meals);
   const avoided = await Promise.all(plan.meals.map((m) => isAvoided(m, what.never)));
   const change = guard(async (meals, said) => { await putPlan({ ...plan, meals }); await refresh(); if (said) toast(said); }, 'Not saved. Try again.');
-  const gap = Math.round(total.calories - targets.calories);
-  const short = targets.protein == null ? 0 : Math.round(targets.protein - total.protein);
-  const old = !sameNumbers(plan.targets, targets);
-  const off = [Math.abs(gap) > targets.calories * 0.05 && `${whole(Math.abs(gap))} calories ${gap < 0 ? 'under' : 'over'}`, short > targets.protein * 0.05 && `${short} g short on protein`].filter(Boolean);
+  const top = h('div', { class: 'left', 'aria-live': 'polite' });
+  const notes = h('div', { style: 'margin-top:.75rem' });
+  const again = h('button', { class: 'btn', type: 'button', onclick: make }, 'New plan');
+  const fit = h('button', { class: 'btn main', type: 'button', onclick: guard(async () => {
+    await putPlan({ ...plan, targets: onlyNumbers(targets), meals: await refit({ ...what, targets, meals: plan.meals }) });
+    await refresh(); window.scrollTo(0, 0); toast('Portions changed to fit');
+  }, 'Not changed. Try again.') }, 'Refit portions');
+  const dock = h('div', { class: 'dock' });
+  showTargets = () => {
+    showTraining();
+    const gap = Math.round(total.calories - targets.calories);
+    const short = targets.protein == null ? 0 : Math.round(targets.protein - total.protein);
+    const old = !sameNumbers(plan.targets, targets);
+    again.classList.toggle('main', !old);
+    dock.replaceChildren(again, ...(old ? [fit] : [])); // in reach however far down the training is
+    const off = [Math.abs(gap) > targets.calories * 0.05 && `${whole(Math.abs(gap))} calories ${gap < 0 ? 'under' : 'over'}`, short > targets.protein * 0.05 && `${short} g short on protein`].filter(Boolean);
+    top.replaceChildren(
+        h('div', { class: 'leftrow' }, h('div', {}, h('p', { class: 'big' }, whole(total.calories)), h('p', { class: 'bigword' }, 'calories planned')), h('p', { class: 'soft' }, `Target ${whole(targets.calories)}`)),
+        h('div', { class: 'macros' }, MACROS.map(([k, label]) => h('div', {}, label, h('div', {}, h('b', {}, whole(total[k])), h('span', {}, targets[k] ? ` / ${whole(targets[k])} g` : ' g'))))));
+    notes.replaceChildren(...[
+      old && h('div', { class: 'note' }, h('p', {}, `Your targets for this day have changed since you made this plan. It is now ${whole(Math.abs(gap))} calories ${gap < 0 ? 'under' : 'over'}.`)),
+      !old && off.length > 0 && h('p', { class: 'note' }, `This is the closest these meals get: ${off.join(' and ')}.${gap < 0 && plan.meals.length < 6 && !started ? ' More meals in the day would fit better.' : ''}`),
+    ].filter(Boolean));
+  };
+  showTargets();
   return [
-    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, mealsTitle(date)), h('div', { class: 'left' },
-      h('div', { class: 'leftrow' }, h('div', {}, h('p', { class: 'big' }, whole(total.calories)), h('p', { class: 'bigword' }, 'calories planned')), h('p', { class: 'soft' }, `Target ${whole(targets.calories)}`)),
-      h('div', { class: 'macros' }, MACROS.map(([k, label]) => h('div', {}, label, h('div', {}, h('b', {}, whole(total[k])), h('span', {}, targets[k] ? ` / ${whole(targets[k])} g` : ' g'))))))),
-    old && h('div', { class: 'note' }, h('p', {}, 'Your targets for this day have changed since you made this plan.'), !started && h('button', { class: 'x', type: 'button', onclick: guard(async () => {
-      await putPlan({ ...plan, targets: onlyNumbers(targets), meals: await refit({ ...what, targets, meals: plan.meals }) });
-      await refresh(); toast('Portions changed to fit');
-    }, 'Not changed. Try again.') }, 'Refit portions')),
-    !old && off.length > 0 && h('p', { class: 'note' }, `This is the closest these meals get: ${off.join(' and ')}.${gap < 0 && plan.meals.length < 6 && !started ? ' More meals in the day would fit better.' : ''}`),
+    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, mealsTitle(date)), top),
+    training && h('details', { class: 'fold' }, h('summary', { class: 'open' }, trainingTitle), training),
+    notes,
     h('ul', { class: 'list items planned' }, plan.meals.map((m, at) => { const n = totalOf([m]); const done = eaten(m); return h('li', { class: done ? 'done' : null },
       h('a', { href: `#planned/${date}/${at}` }, h('span', {}, h('span', { class: 'name' }, m.name), h('div', { class: 'detail' }, plannedText(m)), h('div', { class: 'macro' }, wholeLine(n))), h('span', { class: 'cal' }, whole(n.calories), h('small', {}, 'calories'))),
       avoided[at] && !done && h('p', { class: 'off' }, 'This has something from your Never suggest list.'),
@@ -1577,7 +1625,7 @@ async function dayPlanScreen(date) {
       toast('Plan removed. Your food log is the same.', { label: 'Undo', run: guard(async () => { await putPlan(plan); refresh(); }, 'Could not bring it back.') });
     }, 'Not removed. Try again.') }, 'Remove this plan'),
     days,
-    !started && h('div', { class: 'dock' }, h('button', { class: 'btn main', type: 'button', onclick: make }, 'New plan')),
+    !started && dock,
   ];
 }
 
