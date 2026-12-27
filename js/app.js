@@ -322,39 +322,95 @@ function datePicker(date) {
 
 // Swiping left shows the next day and right the day before; on an open calendar, the next month or the one before.
 // The edges of the screen are left alone, because an iPhone goes back and forward from there.
-let swipe = null;
-function endSwipe() {
-  if (swipe?.on) { $screen.className = 'settle'; $screen.style.setProperty('--drag', '0px'); }
+// The day being swiped to is drawn beside this one, so the two move together like pages. A touch either scrolls or swipes, never both.
+let swipe = null; // the finger: { date, x, y, dx, at, calendar, on }
+let pages = null; // the days beside this one while they move: { 1: the next day, -1: the day before }, each a promise
+let turned = false; // true while the day that was swiped to takes this one's place
+
+const pageWidth = () => document.documentElement.clientWidth;
+const placePages = (dx) => {
+  $screen.style.translate = `${dx}px`;
+  for (const el of document.querySelectorAll('.beside')) el.style.translate = `${dx + el.dataset.side * pageWidth()}px`;
+};
+function clearPages() {
+  pages = null;
+  for (const el of document.querySelectorAll('.beside')) el.remove();
+  $screen.getAnimations().forEach((a) => a.cancel());
+  $screen.style.translate = '';
+  $screen.classList.remove('turning');
+}
+async function drawBeside(date, side) {
+  const set = pages;
+  const page = await dayScreen(date);
+  if (pages !== set) return;
+  const el = h('main', { class: 'beside turning', inert: true, 'aria-hidden': 'true', 'data-side': side }, page.filter(Boolean));
+  if (date !== dayKey()) addBack(el, '#today');
+  el.style.translate = `${(swipe?.dx ?? 0) + side * pageWidth()}px`;
+  $screen.after(el);
+  el.style.top = `${Math.max(0, scrollY - Math.max(0, el.offsetHeight - innerHeight))}px`; // a shorter day shows the part it will be scrolled to
+}
+// Lets both pages run on to where they belong.
+async function glide(to) {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  await Promise.all([$screen, ...document.querySelectorAll('.beside')].map((el) => el.animate({ translate: `${to + (el.dataset.side ?? 0) * pageWidth()}px` },
+    { duration: still ? 1 : 240, easing: 'cubic-bezier(.2, .7, .3, 1)', fill: 'forwards' }).finished.catch(() => {})));
+}
+async function endSwipe() {
+  const moved = swipe?.on && !swipe.calendar;
   swipe = null;
+  const set = pages;
+  if (!moved || !set) return;
+  await glide(0);
+  if (pages === set) clearPages();
 }
 document.addEventListener('touchstart', (e) => {
   if (e.touches.length > 1) return endSwipe();
   const { clientX: x, clientY: y } = e.touches[0];
   const date = $screen.querySelector('.head[data-day]')?.dataset.day;
-  if (!date || x < 24 || x > innerWidth - 24 || e.target.closest?.('.grip, .tabs, #toast')) return;
+  if (!date || pages || x < 24 || x > innerWidth - 24 || e.target.closest?.('.grip, .tabs, #toast')) return;
   swipe = { date, x, y, dx: 0, at: e.timeStamp, calendar: e.target.closest('.calendar') };
 }, { passive: true });
-document.addEventListener('touchmove', (e) => {
+// Not passive: once a touch is a swipe, the phone must not scroll with it.
+$screen.addEventListener('touchmove', (e) => {
   if (!swipe) return;
   const { clientX, clientY } = e.touches[0];
-  swipe.dx = clientX - swipe.x;
   if (!swipe.on) {
+    const dx = clientX - swipe.x;
     const dy = Math.abs(clientY - swipe.y);
-    if (Math.hypot(swipe.dx, dy) < 10) return;
-    if (Math.abs(swipe.dx) < dy * 1.5) { swipe = null; return; } // scrolling, not swiping
+    if (Math.hypot(dx, dy) < 6) return; // an iPhone starts to scroll after about 10
+    if (Math.abs(dx) < dy * 1.2) { swipe = null; return; } // scrolling, not swiping
+    if (!e.cancelable) return; // the page is still rolling on from a scroll
     swipe.on = true;
+    swipe.start = clientX; // begins without a jump
+    if (!swipe.calendar) { pages = {}; $screen.className = 'turning'; }
   }
-  if (swipe.calendar) return;
-  $screen.className = 'drag';
-  $screen.style.setProperty('--drag', `${swipe.dx < 0 && swipe.date >= lastDay() ? swipe.dx / 5 : swipe.dx}px`);
-}, { passive: true });
-document.addEventListener('touchend', (e) => {
+  if (e.cancelable) e.preventDefault();
+  swipe.dx = clientX - swipe.start;
+  if (swipe.calendar || !swipe.dx) return;
+  const side = swipe.dx < 0 ? 1 : -1;
+  const atEnd = side > 0 && swipe.date >= lastDay();
+  if (!atEnd) pages[side] ??= drawBeside(shiftDay(swipe.date, side), side).catch((err) => console.error(err));
+  if (atEnd) swipe.dx /= 5;
+  placePages(swipe.dx);
+}, { passive: false });
+document.addEventListener('touchend', async (e) => {
   if (!swipe?.on) { swipe = null; return; }
-  const { dx, at, date, calendar } = swipe;
+  const { x, at, date, calendar } = swipe;
+  const dx = e.changedTouches[0].clientX - x;
   const far = Math.abs(dx) > 80 || (Math.abs(dx) > 30 && Math.abs(dx) / (e.timeStamp - at) > 0.4);
+  const side = dx < 0 ? 1 : -1;
   if (far && calendar) calendar.querySelector(dx < 0 ? '.after' : '.before').click();
-  else if (far && dx < 0 && date >= lastDay()) toast('You can look two weeks ahead');
-  else if (far) { swipe = null; location.hash = dayHref(shiftDay(date, dx < 0 ? 1 : -1)); return; }
+  else if (far && side > 0 && date >= lastDay()) toast('You can look two weeks ahead');
+  else if (far && pages) {
+    const set = pages;
+    swipe = null;
+    await set[side];
+    if (pages === set) await glide(-side * pageWidth());
+    if (pages !== set) return; // something else was opened meanwhile
+    turned = true;
+    location.hash = dayHref(shiftDay(date, side));
+    return;
+  }
   endSwipe();
 });
 document.addEventListener('touchcancel', endSwipe);
@@ -2682,14 +2738,18 @@ async function draw() {
   $screen.replaceChildren(...page.filter(Boolean));
   const now = $screen.querySelector('.head[data-day]')?.dataset.day;
   swipe = null;
-  $screen.className = was && now && was !== now ? `slide ${now > was ? 'later' : 'earlier'}` : ''; // another day comes in from its own side
-  if (up) $screen.querySelector('h1').before(h('a', { class: 'back', href: up, 'aria-label': 'Back', onclick: (e) => { e.preventDefault(); goBack(up); } }, icon('M20 12H5M11 5.5L4.5 12l6.5 6.5')));
+  clearPages();
+  $screen.className = !turned && was && now && was !== now ? `slide ${now > was ? 'later' : 'earlier'}` : ''; // another day comes in from its own side
+  if (up) addBack($screen, up);
   for (const link of document.querySelectorAll('.tabs a')) {
     if (link.dataset.tab === tab) link.setAttribute('aria-current', 'page');
     else link.removeAttribute('aria-current');
   }
 }
 const refresh = draw;
+function addBack(root, up) {
+  root.querySelector('h1').before(h('a', { class: 'back', href: up, 'aria-label': 'Back', onclick: (e) => { e.preventDefault(); goBack(up); } }, icon('M20 12H5M11 5.5L4.5 12l6.5 6.5')));
+}
 
 const addPage = (where) => (where === dayKey() ? '#add' : `#add/${where}`);
 let previous = ''; // the screen before this one
@@ -2709,8 +2769,11 @@ window.addEventListener('hashchange', async (event) => {
   const returning = location.hash.startsWith('#add') && /#(food|build|start|scan|label)\//.test(event.oldURL);
   look.keep = returning;
   if (applyUpdate()) return;
+  const swiped = turned;
   await draw();
-  window.scrollTo(0, returning ? look.scroll : 0);
+  turned = false;
+  if (!swiped) window.scrollTo(0, returning ? look.scroll : 0);
+  else if ($screen.querySelector('.head').getBoundingClientRect().bottom < 48) toast(dayLabel($screen.querySelector('.head').dataset.day)); // the date is scrolled away, so say it
   if (location.hash === '#settings/suggest') document.getElementById('leaveout')?.scrollIntoView();
   lastScroll = window.scrollY;
   $screen.querySelector('h1')?.focus({ preventScroll: true });

@@ -1534,7 +1534,8 @@ async function otherDays(t) {
   const cdp = await context.newCDPSession(page);
   const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
   const settled = () => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'));
-  const swipe = async (from, to, y = 150, y2 = y) => { await settled(); await touch('touchStart', from, y); for (let i = 1; i <= 5; i++) await touch('touchMove', from + (to - from) * i / 5, y + (y2 - y) * i / 5); await touch('touchEnd'); };
+  const turnedOver = () => page.waitForFunction(() => !document.querySelector('.beside, .turning')); // the day beside this one is gone again
+  const swipe = async (from, to, y = 150, y2 = y) => { await settled(); await touch('touchStart', from, y); for (let i = 1; i <= 5; i++) await touch('touchMove', from + (to - from) * i / 5, y + (y2 - y) * i / 5); await touch('touchEnd'); await turnedOver(); };
   const next = () => swipe(300, 120); const before = () => swipe(120, 300);
   const hash = () => page.evaluate(() => location.hash);
   const date = page.locator('.when');
@@ -1550,10 +1551,28 @@ async function otherDays(t) {
   });
   await check('scrolling, short nudges, the edges and dragging a food do not change the day', async () => {
     await swipe(200, 170); await swipe(5, 250); await swipe(200, 280, 600, 300); await settled(); await page.evaluate(() => scrollTo(0, 0)); const b = await page.getByRole('button', { name: 'Move Oats' }).boundingBox(); await swipe(b.x + 20, b.x + 250, b.y + 20);
-    await page.waitForTimeout(300); await h1('Today'); assert.equal(await hash(), '#today'); assert.equal(await page.locator('main').evaluate((el) => getComputedStyle(el.querySelector('.dayparts')).translate), '0px');
+    await page.waitForTimeout(300); await h1('Today'); assert.equal(await hash(), '#today'); assert.equal(await page.locator('main').evaluate((el) => getComputedStyle(el).translate), 'none'); assert.equal(await page.locator('.beside').count(), 0);
+  });
+  await check('a swipe never scrolls the page, a scroll never swipes, and the place on the page is kept', async () => {
+    const top = () => page.evaluate(() => Math.round(scrollY)); const many = Array.from({ length: 14 }, (_, i) => ['13', '14'].map((d) => ({ ...on(`x${i}-${d}`, `Extra ${i}`, `2026-10-${d}`), section: 1 }))).flat();
+    await tab('Settings'); await imp({ app: 'calorie-tracker', format: 9, entries: many }); await toast('28 added'); await tab('Today'); await h1('Today'); await page.locator('.daypart').getByText('Extra 13').waitFor(); await settled();
+    await page.evaluate(() => scrollTo(0, 300)); assert.equal(await top(), 300);
+    await touch('touchStart', 120, 300); for (let i = 1; i <= 8; i++) { await touch('touchMove', 120 + i * 12, 300 - i * 9); assert.equal(await top(), 300); } // drifts upwards as well
+    await page.locator('.beside').waitFor({ state: 'attached' }); await page.waitForTimeout(60); const [side, here] = await page.evaluate(() => ['.beside', '#screen'].map((q) => { const { x, y, width } = document.querySelector(q).getBoundingClientRect(); return { x, y, width }; })); assert(Math.abs(side.x + side.width - here.x) < 1.5 && Math.abs(side.y - here.y) < 1.5, JSON.stringify([side, here])); await shot('128-between');
+    assert.equal(await page.evaluate(() => innerWidth), 393); assert.equal(await page.evaluate(() => scrollX), 0); // the page beside it doesn't make the screen wider
+    await touch('touchEnd'); await turnedOver(); await h1('Yesterday'); assert.equal(await top(), 300); assert.equal(await page.locator('.beside').count(), 0); await toast('Yesterday'); assert.equal(await page.locator('main').evaluate((el) => getComputedStyle(el).translate), 'none');
+    await swipe(200, 260, 600, 420); await settled(); await h1('Yesterday'); assert(await top() > 350); // mostly up: only scrolls
+    await swipe(120, 300, 300); await h1('Monday'); await page.waitForTimeout(100); assert.equal(await top(), await page.evaluate(() => Math.min(scrollY, document.documentElement.scrollHeight - innerHeight))); // a shorter day
+    await page.evaluate(() => scrollTo(0, 0)); await tab('Today'); await h1('Today');
+    await touch('touchStart', 120, 300); await touch('touchMove', 160, 300); await touch('touchMove', 150, 300); await page.waitForTimeout(700); await touch('touchEnd'); await settled(); await page.waitForFunction(() => !document.querySelector('.beside')); await h1('Today'); // let go too early: goes back
+    for (const id of many.map((m) => m.id)) await page.evaluate((x) => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const s = r.result.transaction('entries', 'readwrite'); s.objectStore('entries').delete(x); s.oncomplete = () => { r.result.close(); ok(); }; }; }), id);
+    await tab('Settings'); await tab('Today'); await h1('Today');
   });
   await check('a swipe across a food does not open it', async () => {
     await page.evaluate(() => scrollTo(0, 0)); const b = await page.locator('.daypart a .name').first().boundingBox(); await swipe(b.x + 20, b.x + 200, b.y + 8); await h1('Yesterday'); await tab('Today'); await h1('Today');
+  });
+  await check('the top of every day is as tall, with or without a back arrow', async () => {
+    const tall = () => page.locator('.head').evaluate((el) => el.getBoundingClientRect().height); await settled(); const today = await tall(); await before(); await h1('Yesterday'); assert.equal(await tall(), today); await tab('Today'); await h1('Today');
   });
   await check('two weeks ahead is as far as it goes', async () => {
     await page.goto(url + '#day/2026-10-28'); await h1('Wednesday'); await next(); await toast('two weeks ahead'); assert.equal(await hash(), '#day/2026-10-28'); await tab('Today');
