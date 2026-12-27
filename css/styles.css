@@ -56,9 +56,9 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { -webkit-text-size-adjust: 100%; background: var(--top); accent-color: var(--link); }
+html { overflow-x: clip; -webkit-text-size-adjust: 100%; background: var(--top); accent-color: var(--link); }
 body {
-  margin: 0; min-height: 100vh; min-height: 100dvh;
+  position: relative; margin: 0; min-height: 100vh; min-height: 100dvh;
   font: 400 1rem/1.4 "Schibsted Grotesk", system-ui, sans-serif;
   color: var(--ink); background: var(--page); overflow-x: clip;
   -webkit-tap-highlight-color: transparent;
@@ -106,10 +106,13 @@ ul { list-style: none; }
 .grid .logged[data-shown]::after { background: currentColor; }
 .totoday { display: flex; align-items: center; justify-content: center; min-height: 2.75rem; color: inherit; font-size: .9375rem; font-weight: 650; text-underline-offset: 3px; }
 
-/* Swiping to another day: everything but the coloured top's ground and the buttons at the bottom follows the finger */
+/* Swiping to another day: this page and the one beside it move together */
 main:has(> .head[data-day]) { touch-action: pan-y pinch-zoom; }
-:is(.drag, .settle) > :not(.head, .dock), :is(.drag, .settle) > .head > * { translate: var(--drag) 0; }
-.settle > :not(.head, .dock), .settle > .head > * { transition: translate .2s ease-out; }
+.turning { will-change: translate; }
+.turning > .head { clip-path: none; box-shadow: none; }
+.head[data-day] h1 { line-height: 1.75rem; } /* as tall as the back arrow, so days with and without one line up */
+.beside { position: absolute; top: 0; left: 0; right: 0; }
+/* Another day opened from the calendar comes in from its own side */
 @media (prefers-reduced-motion: no-preference) {
   .slide > :not(.head, .dock), .slide > .head > * { animation: slide .2s ease-out; }
   .slide.later { --from: 3rem; }
