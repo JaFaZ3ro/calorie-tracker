@@ -1,7 +1,7 @@
 // Everything the app remembers lives in this one IndexedDB database on the phone.
 // Never rename DB_NAME, and only ever ADD to upgrade(): changing either can lose saved food.
 const DB_NAME = 'calorie-tracker';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 
 function upgrade(db, oldVersion) {
   if (oldVersion < 1) {
@@ -14,6 +14,7 @@ function upgrade(db, oldVersion) {
     db.createObjectStore('days', { keyPath: 'date' });
     db.createObjectStore('weights', { keyPath: 'date' });
   }
+  if (oldVersion < 5) db.createObjectStore('plans', { keyPath: 'date' }); // the meals planned for a date
 }
 
 let opening;
@@ -81,14 +82,19 @@ export const allWeights = async () => byDate(await run('weights', 'readonly', (t
 export const putWeight = (weight) => run('weights', 'readwrite', (tx) => { tx.objectStore('weights').put(weight); });
 export const deleteWeight = (date) => run('weights', 'readwrite', (tx) => { tx.objectStore('weights').delete(date); });
 
+export const getPlan = (date) => run('plans', 'readonly', (tx) => tx.objectStore('plans').get(date));
+export const allPlans = async () => byDate(await run('plans', 'readonly', (tx) => tx.objectStore('plans').getAll()));
+export const putPlan = (plan) => run('plans', 'readwrite', (tx) => { tx.objectStore('plans').put(plan); });
+export const deletePlan = (date) => run('plans', 'readwrite', (tx) => { tx.objectStore('plans').delete(date); });
+
 export const getSetting = async (key) => (await run('settings', 'readonly', (tx) => tx.objectStore('settings').get(key)))?.value;
 export const putSetting = (key, value) => run('settings', 'readwrite', (tx) => { tx.objectStore('settings').put({ key, value }); });
 
 // Adds a backup to what is already here. Nothing is removed; if both have the same item, the newest one wins.
-export async function mergeBackup({ entries, meals, scanned, targets, leaveOut, days, weights, profile }) {
+export async function mergeBackup({ entries, meals, scanned, targets, leaveOut, days, weights, profile, plans, powder }) {
   const count = { added: 0, updated: 0 };
-  await run(['entries', 'meals', 'scanned', 'days', 'weights', 'settings'], 'readwrite', (tx) => {
-    for (const [name, items] of [['entries', entries], ['meals', meals], ['scanned', scanned], ['days', days], ['weights', weights]]) {
+  await run(['entries', 'meals', 'scanned', 'days', 'weights', 'plans', 'settings'], 'readwrite', (tx) => {
+    for (const [name, items] of [['entries', entries], ['meals', meals], ['scanned', scanned], ['days', days], ['weights', weights], ['plans', plans]]) {
       const store = tx.objectStore(name);
       for (const item of items) {
         const req = store.get(item.id ?? item.date);
@@ -100,10 +106,11 @@ export async function mergeBackup({ entries, meals, scanned, targets, leaveOut, 
       }
     }
     const settings = tx.objectStore('settings');
-    if (targets) {
-      const req = settings.get('targets');
+    for (const [key, value] of [['targets', targets], ['powder', powder]]) {
+      if (!value) continue;
+      const req = settings.get(key);
       req.onsuccess = () => {
-        if (!req.result || targets.updatedAt > req.result.value.updatedAt) settings.put({ key: 'targets', value: targets });
+        if (!req.result || value.updatedAt > req.result.value.updatedAt) settings.put({ key, value });
       };
     }
     if (profile) {
