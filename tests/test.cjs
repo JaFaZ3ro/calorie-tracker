@@ -58,6 +58,8 @@ async function part(browser, run, device = 'Pixel 5') {
     tab: async (name, title = name) => { await page.locator(`.tabs [data-tab=${TABS[name]}]`).click(); await h1(title); },
     has: (text) => page.locator('main').getByText(text).first().waitFor(),
     toast: (text) => page.locator('#toast', { hasText: text }).waitFor(),
+    // Opens Details on every food of the day, where the numbers are.
+    details: async () => { await page.locator('.peek').first().waitFor(); const all = page.locator('.peek'); for (let i = 0; i < await all.count(); i++) if (await all.nth(i).getAttribute('aria-expanded') === 'false') await all.nth(i).click(); },
     noSideways: async () => assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'page scrolls sideways'),
     imp: (data) => page.locator('input[type=file]').setInputFiles({ name: 'b.json', mimeType: 'application/json', buffer: Buffer.from(typeof data === 'string' ? data : JSON.stringify(data)) }),
     // Opens the boxes for typing numbers, if they are tucked away. Version 1 had no such row.
@@ -335,7 +337,7 @@ async function foodList(t) {
     assert.equal(await page.locator('.result .big').innerText(), String(Math.round(raw[4] * 2.5)));
     await page.locator('[name=count]').fill('0'); await addButton.click(); await has('Enter an amount above 0');
     await page.locator('[name=count]').fill('250'); assert.equal(await page.locator('.error').count(), 0); await noSideways(); await t.noCuts('Portion'); await shot('12-food'); await addButton.click();
-    await h1('Today'); await has('250 g');
+    await h1('Today'); await t.details(); await has('250 g');
   });
   await check('opens each food on a sensible amount: ml, one piece or grams', async () => {
     const { foods, measures } = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/foods.json'), 'utf8')).cnf;
@@ -358,7 +360,7 @@ async function foodList(t) {
     for (const f of foods) assert(f[10].length === 1 ? f[8][f[10][0] * 2 + 1] > 0 : f[10][1] > 0 && ['g', 'ml'].includes(f[10][0]), f[1]);
     const milk = foods.find((f) => f[1] === '2% milk'); await page.goto(`${url}#food/c${milk[0]}/${new Date().toLocaleDateString('en-CA')}`); await h1('2% milk'); await has('How many ml'); await noSideways(); await t.noCuts('Millilitres'); await shot('12b-milk');
     await page.locator('select').selectOption({ label: G }); await has('How many grams'); assert.equal((await now())[1], '100');
-    await page.locator('select').selectOption({ label: ML }); assert.equal((await now())[1], '250'); await addButton.click(); await h1('Today'); await has('250 ml');
+    await page.locator('select').selectOption({ label: ML }); assert.equal((await now())[1], '250'); await addButton.click(); await h1('Today'); await t.details(); await has('250 ml');
   });
   await check('clears the search box with the X', async () => {
     await tab('Add Food'); const x = page.getByRole('button', { name: 'Clear search' }); const box = page.locator('[name=name]');
@@ -411,7 +413,7 @@ async function foodList(t) {
     await page.locator('select').selectOption({ label: 'Footlong (514 g)' });
     assert.equal((await page.locator('.result').innerText()).replace(/\s+/g, ' ').trim(), 'How many 1,200 calories Protein 62 g Carbs 92 g Fat 64 g');
     await shot('14-subway'); await addButton.click();
-    await has('Footlong (514 g)');
+    await t.details(); await has('Footlong (514 g)');
     await new Promise((r) => server.listen(Number(new URL(url).port), r));
   });
 }
@@ -496,7 +498,7 @@ async function subwayBuilder(t) {
     await press('Footlong'); await sum('782 calories'); await sum('Protein 54, Carbs 98, Fat 20');
     await noSideways(); await t.noCuts('Subway'); await shot('19-builder-open');
     await press('Add food'); await h1('Today');
-    await has('Subway Black Forest Ham (classic sub, your way)'); await has('Footlong (554 g): no Mayonnaise; double Ham, Black Forest; Pickles');
+    await has('Subway Black Forest Ham (classic sub, your way)'); await t.details(); await has('Footlong (554 g): no Mayonnaise; double Ham, Black Forest; Pickles');
   });
   await check('changes the ingredients of a logged sub', async () => {
     await page.locator('.list').getByText('your way').click(); await h1('Edit Food'); await has('added up from the ingredients you chose');
@@ -738,7 +740,7 @@ async function suggestScreens(t) {
   await check('backups carry the choices and marks, and importing never drops a word', async () => {
     await tab('Saved Meals'); await page.locator('.meals').getByText('Rice bowl').click(); await h1('Change Meal'); await press('Home-made'); await seen('71-mark'); await press('Save meal'); await toast('Saved Rice bowl');
     await tab('Settings'); const [file] = await Promise.all([page.waitForEvent('download'), press('Export Backup')]); const saved = JSON.parse(fs.readFileSync(await file.path(), 'utf8'));
-    assert.equal(saved.format, 6); assert.deepEqual(saved.leaveOut.never, ['mushrooms', 'eggs', 'fish']); assert.deepEqual(saved.leaveOut.closed, ['dominos']); assert.equal(saved.meals.find((m) => m.id === 'm1').kind, 'home');
+    assert.equal(saved.format, 7); assert.deepEqual(saved.leaveOut.never, ['mushrooms', 'eggs', 'fish']); assert.deepEqual(saved.leaveOut.closed, ['dominos']); assert.equal(saved.meals.find((m) => m.id === 'm1').kind, 'home');
     const now = async () => { const v = (await stored('settings')).find((s) => s.key === 'leaveOut')?.value; return v && [v.closed, v.never]; };
     const imp = async (d) => { await t.imp({ app: 'calorie-tracker', entries: [], ...d }); await toast('Import done'); await page.evaluate(() => { document.getElementById('toast').hidden = true; document.getElementById('toast').textContent = ''; }); };
     for (const format of [1, 2, 3]) { await imp({ format }); assert.deepEqual(await now(), [['dominos'], ['mushrooms', 'eggs', 'fish']]); } // old backups know nothing about it
@@ -748,7 +750,7 @@ async function suggestScreens(t) {
     await imp({ format: 4, leaveOut: { closed: 'x', never: [null, 7, '  ', { a: 1 }], updatedAt: 'x' } }); assert.deepEqual((await now())[1], ['mushrooms', 'eggs', 'fish', 'olive']);
     await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['settings', 'meals'], 'readwrite'); tx.objectStore('settings').delete('leaveOut'); tx.objectStore('meals').clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
     await imp(saved); assert.deepEqual(await now(), [['dominos'], ['mushrooms', 'eggs', 'fish']]); assert.equal((await stored('meals')).find((m) => m.id === 'm1').kind, 'home'); // onto an empty phone
-    await t.imp({ ...saved, format: 7 }); await toast('newer version');
+    await t.imp({ ...saved, format: 8 }); await toast('newer version');
   });
   await check('works offline', async () => {
     await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await page.waitForFunction(() => navigator.serviceWorker.controller);
@@ -922,7 +924,7 @@ async function otherRestaurants(t) {
     await press('Bowl'); await sum('850 calories'); await press('3 tacos'); await sum('1,060 calories'); await press('Burrito'); await sum('1,170 calories');
     await press('Add food'); await h1('Today'); await page.locator('.list').getByText('Chipotle burrito: Chicken').click();
     await has('Source: Chipotle Canada nutrition PDF, October 2024'); await page.getByText('Change ingredients').click(); await sum('1,170 calories');
-    await open('Protein'); await press('More Chicken'); await press('More Chicken'); await sum('1,350 calories'); await press('Save changes'); await h1('Today'); await has('1,350');
+    await open('Protein'); await press('More Chicken'); await press('More Chicken'); await sum('1,350 calories'); await press('Save changes'); await h1('Today'); await t.details(); await has('1,350');
   });
   await check('barBURRITO: its own size rules, shared beans, and flagged numbers', async () => {
     await start('barBURRITO', 'Build Your barBURRITO'); await press('Regular burrito'); await open('Protein'); await part('Mild chicken');
@@ -954,7 +956,7 @@ async function otherRestaurants(t) {
     assert.equal(await page.locator('.rough').isVisible(), false); await part('Ham'); await sum('315 calories'); await page.locator('.rough').waitFor(); await noSideways(); await shot('32-dominos-build');
     await press('One slice more'); await sum('630 calories'); await eaten('2 of 8 slices'); await open('Cheese'); await part('Extra cheese'); await sum('650 calories'); await part('Extra cheese'); await sum('470 calories'); await part('Regular cheese'); await sum('630 calories');
     await press('Add food'); await h1('Today'); await page.locator('.list').getByText('Domino’s medium pan pizza: Pepperoni + Ham').click(); await has('Medium pan pizza, 2 of 8 slices: Pan crust; Pizza sauce; Regular cheese; Pepperoni; Ham'); await has('Source: Domino’s Canada nutrition guide, August 2026');
-    await page.getByText('Change ingredients').click(); await sum('630 calories'); await eaten('2 of 8 slices'); await open('Toppings'); await row('Ham').locator('.part').click(); await sum('610 calories'); await press('Save changes'); await h1('Today'); await has('610');
+    await page.getByText('Change ingredients').click(); await sum('630 calories'); await eaten('2 of 8 slices'); await open('Toppings'); await row('Ham').locator('.part').click(); await sum('610 calories'); await press('Save changes'); await h1('Today'); await t.details(); await has('610');
   });
   await check('Domino’s: other sizes, thin crust, pasta, left out numbers and backups', async () => {
     await start('Domino’s', 'Build Your Domino’s'); await press('Personal'); await eaten('Whole pizza (4 slices)'); await sum('510 calories'); // (180 + 5 + 70) for 2 slices
@@ -1138,7 +1140,7 @@ async function scanning(t) {
     const big = page.locator('.big'); const count = page.locator('[name=count]');
     await count.fill('2'); assert.equal(await big.innerText(), '160');
     await page.locator('select').selectOption({ label: 'Grams (type the weight)' }); assert.equal(await count.inputValue(), '100'); assert.equal(await big.innerText(), '539');
-    await count.fill('20'); assert.equal(await big.innerText(), '108'); await page.locator('form button[type=submit]').click(); await toast('Added Nutella'); await h1('Today'); await has('1,028 of 2,000'); await has('20 g');
+    await count.fill('20'); assert.equal(await big.innerText(), '108'); await page.locator('form button[type=submit]').click(); await toast('Added Nutella'); await h1('Today'); await has('1,028 of 2,000'); await t.details(); await has('20 g');
     await page.locator('.list').getByText('Nutella').click(); await has('Source: Open Food Facts (barcode 3017620422003)');
   });
   await check('a scanned food works offline, and turns up in the search', async () => {
@@ -1180,7 +1182,7 @@ async function scanning(t) {
   await check('scanned foods are in backups, and Open Food Facts is credited', async () => {
     await tab('Settings'); assert.equal(await page.getByRole('link', { name: 'Open Food Facts' }).getAttribute('href'), 'https://world.openfoodfacts.org'); await has('Open Database License');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
-    assert.equal(data.format, 6); assert.equal(data.scanned.length, 5); assert.equal(data.entries.length, 7);
+    assert.equal(data.format, 7); assert.equal(data.scanned.length, 5); assert.equal(data.entries.length, 7);
     await page.evaluate(() => new Promise((r) => { const q = indexedDB.open('calorie-tracker'); q.onsuccess = () => { const tx = q.result.transaction('scanned', 'readwrite'); tx.objectStore('scanned').clear(); tx.oncomplete = () => { q.result.close(); r(); }; }; }));
     await t.imp({ ...data, scanned: [...data.scanned, { id: 'x', name: 'Bad' }] }); await toast('5 added, 0 updated, 1 unreadable'); await byNumber('0055000198592'); await h1('Corner store soup');
   });
@@ -1301,7 +1303,7 @@ async function targetScreens(t) {
     await page.getByText('Weight this morning').click(); await has('above the weight in your profile'); await page.getByRole('button', { name: /^Use 80/ }).click(); await toast('worked out again'); await tab('Today'); await top('of 2,440');
   });
   await check('backups carry the profile, days and weights, and bad ones are left out', async () => {
-    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 6); assert.equal(data.weights.length, 31); assert.equal(data.profile.offset, -200);
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 7); assert.equal(data.weights.length, 31); assert.equal(data.profile.offset, -200);
     const before = [await store('days'), await store('weights')];
     await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['days', 'weights', 'settings'], 'readwrite'); for (const s of ['days', 'weights', 'settings']) tx.objectStore(s).clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
     await page.reload(); await tab('Settings'); await imp({ ...data, days: [...data.days, { ...data.days[0], date: day(35), targets: { ...data.days[0].targets, carbs: -5 } }], weights: [...data.weights, { date: day(36), kg: 9 }] }); await toast('31 added, 0 updated, 2 unreadable');
@@ -1411,9 +1413,58 @@ async function planScreens(t) {
     await page.locator('[name=protein]').fill(''); await press('Save'); await has('Enter the number on the label'); await page.locator('[name=protein]').fill('25'); await press('Save'); await toast('Protein powder saved'); await page.locator('.filter').click(); await page.waitForTimeout(100); const p = (await store('settings')).find((s) => s.key === 'powder').value; assert.equal(p.protein, 25); assert.equal(p.use, false);
   });
   await check('plans and powder are in backups, and bad plans are left out', async () => {
-    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 6); assert.equal(data.plans.length, 1); assert.equal(data.powder.protein, 25); const before = await store('plans');
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 7); assert.equal(data.plans.length, 1); assert.equal(data.powder.protein, 25); const before = await store('plans');
     await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['plans', 'settings'], 'readwrite'); tx.objectStore('plans').clear(); tx.objectStore('settings').delete('powder'); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
     await imp({ ...data, plans: [...data.plans, { date: day(-3), meals: [{ key: 'x' }] }] }); await toast('1 unreadable'); assert.deepEqual(await store('plans'), before); assert.equal((await store('settings')).find((s) => s.key === 'powder').value.use, false);
+  });
+}
+
+// Breakfast, lunch, dinner and snacks on Today: where food goes, dragging it by touch, and what is behind Details.
+async function sections(t) {
+  const { page, url, h1, tab, has, toast, shot, noCuts, context } = t;
+  const at = (hour, back = 0) => { const d = new Date(); d.setDate(d.getDate() - back); d.setHours(hour, 0, 0, 0); return d.getTime(); };
+  const names = async () => Object.fromEntries(await page.locator('.daypart').evaluateAll((els) => els.map((el) => [el.querySelector('h2').textContent, [...el.querySelectorAll('.name')].map((n) => n.textContent)])));
+  const stored = () => page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const q = r.result.transaction('entries').objectStore('entries').getAll(); q.onsuccess = () => { r.result.close(); ok(q.result); }; }; }));
+  const seen = async (name) => { await noCuts(name); await t.noSideways(); await shot(name); };
+  const old = (id, name, hour, back = 0) => ({ ...food(id, name, 300, 20, 30, 10, null, back), createdAt: at(hour, back), portion: '1 bowl' });
+  const cdp = await context.newCDPSession(page);
+  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+  const grip = async (name) => { const el = page.getByRole('button', { name: `Move ${name}`, exact: true }); await el.evaluate((b) => b.scrollIntoView({ block: 'center' })); const b = await el.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
+  await page.clock.setFixedTime(new Date(at(13)));
+  await check('older food is sorted by when it was added, and only if that is known', async () => {
+    await page.goto(url + '#settings'); await h1('Settings'); await t.imp({ app: 'calorie-tracker', format: 6, targets: SAMPLE.targets, entries: [old('1', 'Porridge with a very long name, berries and quite a few chopped walnuts', 8), old('2', 'Wrap', 12), old('3', 'Yesterday’s soup', 9, 1), { ...food('4', 'Typed in later', 200, 1, 1, 1, null, 0) }] }); await toast('4 added'); await tab('Today');
+    await page.locator('.daypart li').first().waitFor(); assert.deepEqual(await names(), { 'Not sorted yet': ['Typed in later'], Breakfast: ['Porridge with a very long name, berries and quite a few chopped walnuts'], Lunch: ['Wrap'], Dinner: [], Snacks: [] }); await seen('110-sections');
+  });
+  await check('only the name shows until Details is opened', async () => {
+    assert.equal(await page.locator('.daypart').getByText(/Protein|1 bowl/).count(), 0); const button = page.getByRole('button', { name: 'Details of Wrap' }); await button.click(); await has('Protein 20, Carbs 30, Fat 10'); await has('1 bowl'); assert.equal(await button.getAttribute('aria-expanded'), 'true'); await seen('111-details'); await button.click(); assert.equal(await page.locator('.more:visible').count(), 0);
+  });
+  await check('a food is dragged by touch to another section, and undo puts it back', async () => {
+    const [x, y] = await grip('Wrap'); const to = await page.locator('[data-section=breakfast]').boundingBox(); await touch('touchStart', x, y); await touch('touchMove', x, y - 20); await touch('touchMove', x + 5, to.y + 30); await page.locator('[data-section=breakfast].over').waitFor(); await shot('112-drag'); await touch('touchEnd');
+    await toast('Moved to breakfast'); assert.equal((await names()).Breakfast.length, 2); assert.equal((await names()).Lunch.length, 0); assert.equal(await page.locator('.ghost').count(), 0); assert.equal((await stored()).find((e) => e.id === '2').section, 'breakfast');
+    await page.locator('#toast button').click(); await page.waitForFunction(() => document.querySelector('[data-section=lunch] .name')); assert.equal((await names()).Breakfast.length, 1);
+  });
+  await check('holding a food near the bottom scrolls to sections off the screen', async () => {
+    await page.setViewportSize({ width: 320, height: 480 }); await page.evaluate(() => scrollTo(0, 0)); const [x, y] = await grip('Typed in later'); const before = await page.evaluate(() => scrollY); const dock = await page.locator('.dock').boundingBox(); await touch('touchStart', x, y); await touch('touchMove', x, y + 15); await touch('touchMove', x, dock.y - 5);
+    await page.waitForFunction((n) => scrollY > n + 60, before); await page.locator('[data-section=snacks].over').waitFor(); await shot('113-small'); await touch('touchEnd'); await toast('Moved to snacks'); assert(!('Not sorted yet' in await names())); await noCuts('small phone'); await page.setViewportSize({ width: 393, height: 727 });
+  });
+  await check('tapping the dots offers the sections, without dragging', async () => {
+    await page.getByRole('button', { name: 'Move Typed in later' }).click(); await page.getByRole('group', { name: 'Move to' }).waitFor(); await seen('114-move'); await page.getByRole('button', { name: 'Dinner', exact: true }).click(); await toast('Moved to dinner'); assert.deepEqual((await names()).Dinner, ['Typed in later']);
+  });
+  await check('a drag that is broken off moves nothing', async () => {
+    const [x, y] = await grip('Wrap'); await touch('touchStart', x, y); await touch('touchMove', x, y - 60); await page.locator('.ghost').waitFor(); await cdp.send('Input.dispatchTouchEvent', { type: 'touchCancel', touchPoints: [] }); await page.waitForFunction(() => !document.querySelector('.ghost, .moving, .lifted')); assert.deepEqual((await names()).Lunch, ['Wrap']);
+  });
+  await check('the + adds to its own section; Add food goes by the time', async () => {
+    await page.getByRole('link', { name: 'Add food to snacks' }).click(); await h1('Add Food'); await has('Adding to snacks'); await t.byHand(); await page.locator('main [name=name]').fill('Nuts'); await page.locator('main [name=calories]').fill('150'); await page.locator('main [type=submit]').click(); await toast('Added Nuts'); await page.locator('[data-section=snacks]').getByText('Nuts').waitFor();
+    await page.getByRole('link', { name: 'Add food to dinner' }).click(); await h1('Add Food'); await page.locator('main [name=name]').fill('banana'); await page.locator('.results .list a').first().click(); await page.locator('form button[type=submit]').click(); await toast('Added'); await page.locator('[data-section=dinner]').getByText(/banana/i).first().waitFor();
+    await page.getByRole('link', { name: 'Add food to dinner' }).click(); await h1('Add Food'); await tab('Today'); await t.addFood({ name: 'Plain', calories: 100 }); await page.locator('[data-section=lunch]').getByText('Plain').waitFor(); // 1 in the afternoon
+  });
+  await check('changing a food keeps its section, on other days too', async () => {
+    await page.getByRole('link', { name: 'Edit Nuts' }).click(); await h1('Edit Food'); await page.locator('[name=calories]').fill('160'); await page.getByText('Save changes').click(); await page.locator('[data-section=snacks]').getByText('Nuts').waitFor(); assert.equal((await stored()).find((e) => e.name === 'Nuts').calories, 160);
+    await tab('History'); await page.getByText('Yesterday', { exact: true }).click(); await h1('Yesterday'); assert.deepEqual((await names()).Breakfast, ['Yesterday’s soup']); await page.getByRole('link', { name: 'Add food to lunch' }).click(); await t.byHand(); await page.locator('main [name=name]').fill('Toast'); await page.locator('main [name=calories]').fill('90'); await page.locator('main [type=submit]').click(); await h1('Yesterday'); await page.locator('[data-section=lunch]').getByText('Toast').waitFor();
+  });
+  await check('sections are in backups, and wrong ones are left out', async () => {
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 7); assert.equal(data.entries.find((e) => e.name === 'Nuts').section, 'snacks');
+    await t.imp({ ...data, entries: [{ ...data.entries.find((e) => e.name === 'Nuts'), id: 'n1' }, { ...data.entries.find((e) => e.name === 'Nuts'), id: 'n2', section: 'brunch' }] }); await toast('2 added'); const list = await stored(); assert.equal(list.find((e) => e.id === 'n1').section, 'snacks'); assert(!('section' in list.find((e) => e.id === 'n2')));
   });
 }
 
@@ -1428,7 +1479,7 @@ async function iphone({ page, url, has }) {
   await Promise.all([
     files().catch(() => {}),
     part(browser, logging), part(browser, backups), part(browser, offlineAndUpdates), part(browser, install),
-    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, upgradeFromVersion5), part(browser, upgradeFromVersion10), part(browser, suggestLogic), part(browser, targetSums), part(browser, targetScreens), part(browser, planLogic), part(browser, planScreens), part(browser, suggestScreens), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, templates), part(browser, calorieBar), part(browser, menus), part(browser, look), part(browser, labelNumbers), part(withCamera, scanning),
+    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, upgradeFromVersion5), part(browser, upgradeFromVersion10), part(browser, suggestLogic), part(browser, targetSums), part(browser, targetScreens), part(browser, planLogic), part(browser, planScreens), part(browser, sections), part(browser, suggestScreens), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, templates), part(browser, calorieBar), part(browser, menus), part(browser, look), part(browser, labelNumbers), part(withCamera, scanning),
     part(browser, iphone, 'iPhone 13'),
   ]);
   await browser.close(); await withCamera.close(); fs.rmSync(films, { recursive: true });

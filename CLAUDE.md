@@ -5,6 +5,8 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 ## What it does
 - Five tabs: Today, Add Food, Saved Meals, History, Settings. The Food box in Add Food searches a built-in food list as you type, offline; there is no separate search page. The same screen adds foods to a saved meal (`#add/meal`).
 - Tracks calories, protein, carbs and fat. The owner had prices removed: never show or ask for one, but keep any already saved, and in backups. Daily targets are worked out from the profile and how hard each day is (see Daily targets rules). Until the profile is filled in, the owner types protein, carbs and fat in Settings and the calories are worked out from them (4, 4 and 9 per gram).
+- Today, and every other day, has Breakfast, Lunch, Dinner and Snacks (`section` on an entry; `SECTIONS`, `foodRow` and `dragBy` in `js/app.js`). The owner wants only a food's name showing, with the numbers behind its "Details" arrow. A food is dragged by its dots (pointer events, because web drag and drop doesn't work by touch on iPhones); tapping the dots offers the same moves. A section's + adds straight to it; otherwise food goes by the time of day.
+- Food from before sections is sorted by when it was added if that was on the day itself, else it is under "Not sorted yet", never guessed.
 - Foods can be added, edited and deleted. Export Backup and Import Backup are in Settings.
 - Saved Meals hold a regular order and log it in one tap. Their filter means all of: over 50 g carbs, over 30 g protein, under 20 g fat. Exactly 50, 30 or 20 does not count, and a meal with a missing number is listed as "can't check", never guessed.
 - Add Food and Saved Meals have "Create a meal". In there: "Build from a restaurant" (`#restaurants`) or "Add a food", then add it to the day or save it for next time.
@@ -21,7 +23,7 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 - GitHub Pages serves the root of `main` at `/calorie-tracker/`. Use relative links only (`css/styles.css`, never `/css/styles.css`). Keep `.nojekyll`.
 - **Raise `VERSION` in `sw.js` by 1 with every change to the app**, or phones will not get it. List any new app file in `FILES` there too.
 - **Never lose saved food.** It lives in IndexedDB (`js/db.js`), database `calorie-tracker`. Do not rename the database or its stores. To change its shape, raise `DB_VERSION` and add a new step to `upgrade()`; never edit or remove an old step, and never clear data.
-- Old backups must always import. If the backup format changes, raise `format` and keep reading older ones (now format 6: 2 added saved meals and sources, 3 added scanned foods, 4 added `leaveOut` and `kind` on saved meals, 5 added `profile`, `days` and `weights`, 6 added `plans` and `powder`). Import merges, newest item wins, and removes nothing.
+- Old backups must always import. If the backup format changes, raise `format` and keep reading older ones (now format 7: 2 added saved meals and sources, 3 added scanned foods, 4 added `leaveOut` and `kind` on saved meals, 5 added `profile`, `days` and `weights`, 6 added `plans` and `powder`, 7 added `section` on logged food). Import merges, newest item wins, and removes nothing.
 - Other sites share this `github.io` address, so only touch caches starting with `calorie-tracker-v`, and never clear all storage.
 - An update must not reload the page while something typed is unsaved (`dirty` in `js/app.js`).
 - Put text on the page with the `h()` helper, never `innerHTML`.
@@ -71,7 +73,7 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 ## Suggest a meal rules
 - All of it runs on the phone, in `js/suggest.js`. No AI, nothing sent.
 - The home-made meals are in `data/meals.json`, made only by `tools/build_meals.py`. It holds foods and amounts, never nutrition: the app adds that up from `foods.json`. Show the owner the list again before changing it. Times are rough and the screen says so.
-- The owner doesn't want meals sorted strictly into breakfast, lunch and dinner. Screens only say "Meal" and "Something small"; `when` in `meals.json` is `morning`, `main` or `small`, and only steers the picking. Behind it:
+- For ideas and plans, the owner doesn't want meals sorted strictly into breakfast, lunch and dinner. Screens only say "Meal" and "Something small"; `when` in `meals.json` is `morning`, `main` or `small`, and only steers the picking. Behind it:
 - A day is breakfast 25%, lunch 30%, dinner 35%, snack 10%. What is left is shared across this meal and the later ones; meals already passed don't count, eaten or skipped. The meal comes from the clock: before 11, 11 to 3, 3 to 9, after 9.
 - Order of importance: protein, then not going over the calories, then carbs and fat. When nothing fits, show the closest and what is off. At or over the calories, say so once, without nagging, and show the lightest.
 - Never guess: an idea with a missing number, or an ingredient marked "This number looks wrong", is left out. That is why the barBURRITO orders have no beans.
@@ -105,7 +107,7 @@ A personal calorie tracker, used from a phone's Home Screen. The owner does not 
 
 ## Testing
 - Run `node tests/test.cjs` before every commit (needs Playwright with Chromium). Add a folder name to save screenshots: `node tests/test.cjs /tmp/shots`. While working, add part names to run only those: `node tests/test.cjs /tmp/shots suggestLogic,suggestScreens`. Look at them after visual changes.
-- It runs at phone size under `/calorie-tracker/` and covers offline use, updates, backups, the food list, the Subway builder, the other restaurants, Domino's, JJ Bean and Tim Hortons, the back arrow, saved meals, the scanner (with a pretend camera), the colours, words being cut off, and Suggest a meal, daily targets and weight, Plan my meals, and updating from versions 1, 5 and 10 with food already logged. Keep its parts independent so they run side by side.
+- It runs at phone size under `/calorie-tracker/` and covers offline use, updates, backups, the food list, the Subway builder, the other restaurants, Domino's, JJ Bean and Tim Hortons, the back arrow, saved meals, the scanner (with a pretend camera), the colours, words being cut off, and Suggest a meal, daily targets and weight, Plan my meals, the sections of the day and dragging by touch, and updating from versions 1, 5 and 10 with food already logged. Keep its parts independent so they run side by side.
 - It uses Chromium only. iPhone behaviour (share sheet for export, Home Screen install, the camera) has to be checked on a real phone.
 
 ## Files
