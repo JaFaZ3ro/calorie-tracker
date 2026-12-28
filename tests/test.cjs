@@ -186,6 +186,37 @@ async function logging(t) {
 }
 
 // Every way the calorie bar can go missing or mislead.
+async function weekAverages(t) {
+  const { page, url, h1, tab, has, toast, imp, shot } = t;
+  const load = async (eaten, targets = { calories: 2400, protein: 150, carbs: 300, fat: 66 }) => { // eaten: calories for 1, 2, 3 and so on days ago
+    await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['entries', 'settings'], 'readwrite'); tx.objectStore('entries').clear(); tx.objectStore('settings').clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
+    await tab('Settings'); await imp({ app: 'calorie-tracker', format: 10, targets: { ...targets, updatedAt: 1000 }, entries: [food('1', 'Porridge', 920, 40, 110, 20, null), ...eaten.flatMap((n, i) => (n ? [food(String(i + 2), 'Stew', n, 100, 200, 50, null, i + 1)] : []))] }); await toast('Import done');
+  };
+  const tag = page.locator('.weekly .tag'); const high = () => tag.evaluate((el) => el.classList.contains('high'));
+  await page.goto(url + '#settings'); await h1('Settings');
+  await check('the 7-day average: the sums', async () => {
+    const sums = (days) => page.evaluate(async (d) => (await import('./js/targets.js')).averageWeek(d), days); const d = (n, calories, more) => ({ eaten: n == null ? null : { calories: n, protein: 100, carbs: 200, fat: 50 }, targets: { calories, protein: 150, carbs: 300, fat: 66, ...more } });
+    let w = await sums([d(2500, 2400), d(2700, 2600), d(null, 9000), d(2500, 2400), d(2700, 2600)]); assert.deepEqual([w.count, w.eaten.calories, w.target.calories, w.diff, w.high, w.eaten.protein], [4, 2600, 2500, 100, true, 100]); // the day without food counts on neither side
+    w = await sums([d(2499, 2400), d(2499, 2400), d(2499, 2400), d(2499, 2400)]); assert.deepEqual([w.diff, w.high], [99, false]);
+    assert.deepEqual(await sums([d(2500, 2400), d(2500, 2400), d(2500, 2400), d(null, 2400)]), { count: 3 }); assert.deepEqual(await sums([d(2500, null), d(1, 0)]), { count: 0 });
+    assert.equal((await sums([d(2500, 2400, { fat: null }), d(2500, 2400), d(2500, 2400), d(2500, 2400)])).target.fat, null);
+  });
+  await check('Today shows the average in red when over, and opens the chart in History', async () => {
+    await load([2500, 2700, 2300, 0, 2900, 2200, 2400, 9000]); await tab('Today'); await page.locator('.weekly').waitFor(); // 15,000 over 6 days; the 8th day back is too old
+    assert.equal((await page.locator('.weekly').innerText()).replace(/\s+/g, ' '), '7-day average 2,500+100'); assert(await high()); await has('1,480'); await has('920 of 2,400 eaten'); assert((await page.locator('.weekly').boundingBox()).height >= 44);
+    await shot('140-week-today'); await page.locator('.weekly').click(); await h1('History'); await has('Target 2,400'); assert.equal(await page.locator('.weekbars a').count(), 7); assert.equal(await page.locator('.weekbars .past').count(), 3); assert.equal(await page.locator('.weekbars .none').count(), 1); await has('so it doesn’t count'); await t.noSideways(); await t.noCuts('Week chart'); await shot('141-week-history');
+    await page.locator('.weekbars a').last().click(); await h1('Yesterday'); assert.equal(await page.locator('.weekly').count(), 0); await page.locator('.back').click(); await h1('History');
+  });
+  await check('green when under or close, and it fits on a small phone', async () => {
+    await load([2450, 2450, 2450, 2450]); await tab('Today'); await page.locator('.weekly').waitFor(); assert.equal(await tag.innerText(), '+50'); assert(!await high());
+    await load([2000, 2000, 2000, 2000]); await tab('Today'); await page.locator('.weekly').waitFor(); assert.equal(await tag.innerText(), '−400'); assert(!await high()); await shot('142-week-under');
+    await page.setViewportSize({ width: 320, height: 568 }); await t.noSideways(); await t.noCuts('Average small'); const [a, b] = [await page.locator('.big').boundingBox(), await page.locator('.leftside').boundingBox()]; assert(Math.abs(b.y - a.y) < 12); await shot('143-week-small');
+    await tab('History'); await t.noSideways(); await t.noCuts('Week chart small'); { const [a, b] = [await page.locator('.big').boundingBox(), await page.locator('.leftside').boundingBox()]; assert(b.y < a.y + a.height); } await shot('144-week-history-small'); await page.setViewportSize({ width: 393, height: 727 });
+  });
+  await check('with too few days Today stays as it was, and History says why', async () => {
+    await load([2000, 2000, 2000]); await tab('Today'); await has('920 of 2,400 eaten'); assert.equal(await page.locator('.weekly').count(), 0); await tab('History'); await has('3 so far, not counting today'); assert.equal(await page.locator('.weekbars').count(), 0);
+  });
+}
 async function calorieBar(t) {
   const { page, url, seed, h1, tab, has, toast, imp, shot } = t;
   const setTargets = async (targets) => { // as an earlier version would have saved them
@@ -1099,7 +1130,7 @@ async function look(t) {
     const contrast = () => page.evaluate(() => {
       const probe = document.createElement('i'); document.body.append(probe);
       const light = (v) => { probe.style.color = `var(--${v})`; const c = document.createElement('canvas').getContext('2d'); c.fillStyle = getComputedStyle(probe).color; c.fillRect(0, 0, 1, 1); const [r, g, b] = [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map((n) => n / 255).map((n) => (n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-      const need = [['on-top', 'top', 4.5], ['on-top-soft', 'top', 4.5], ['pop', 'top', 3], ['on-pop', 'pop', 4.5], ['ink', 'page', 7], ['soft', 'page', 4.5], ['soft', 'tint', 4.5], ['faint', 'page', 4.5], ['link', 'page', 4.5], ['link', 'tint', 4.5], ['edge', 'page', 3], ['bad', 'page', 4.5]];
+      const need = [['on-top', 'top', 4.5], ['on-top-soft', 'top', 4.5], ['pop', 'top', 3], ['on-pop', 'pop', 4.5], ['ink', 'page', 7], ['soft', 'page', 4.5], ['soft', 'tint', 4.5], ['faint', 'page', 4.5], ['link', 'page', 4.5], ['link', 'tint', 4.5], ['edge', 'page', 3], ['bad', 'page', 4.5], ['good', 'good-tint', 4.5], ['high', 'high-tint', 4.5], ['good-tint', 'top', 3], ['high-tint', 'top', 3]];
       const low = need.filter(([a, b, min]) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05) < min; }).map((n) => n.join(' '));
       probe.remove(); return low;
     });
@@ -1702,7 +1733,7 @@ async function iphone({ page, url, has }) {
   await Promise.all([
     files().catch(() => {}),
     part(browser, logging), part(browser, backups), part(browser, offlineAndUpdates), part(browser, install),
-    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, upgradeFromVersion5), part(browser, upgradeFromVersion10), part(browser, suggestLogic), part(browser, targetSums), part(browser, targetScreens), part(browser, planLogic), part(browser, planScreens), part(browser, sections), part(browser, otherDays), part(browser, amounts), part(browser, suggestScreens), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, templates), part(browser, calorieBar), part(browser, menus), part(browser, look), part(browser, labelNumbers), part(withCamera, scanning),
+    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, upgradeFromVersion5), part(browser, upgradeFromVersion10), part(browser, suggestLogic), part(browser, targetSums), part(browser, targetScreens), part(browser, planLogic), part(browser, planScreens), part(browser, sections), part(browser, otherDays), part(browser, amounts), part(browser, suggestScreens), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, templates), part(browser, calorieBar), part(browser, weekAverages), part(browser, menus), part(browser, look), part(browser, labelNumbers), part(withCamera, scanning),
     part(browser, iphone, 'iPhone 13'),
   ]);
   await browser.close(); await withCamera.close(); fs.rmSync(films, { recursive: true });
