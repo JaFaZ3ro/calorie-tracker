@@ -180,6 +180,10 @@ export function totalOfBuild(build, { byId, byKey }) {
 
 export const howMuch = (n) => ({ 0.5: 'Half', 1: 'Regular', 1.5: '1½ times', 2: 'Double', 3: 'Triple' }[n] ?? `${n} times`);
 export const LEVELS = [0, 0.5, 1, 1.5, 2, 3];
+export const PIECES = [...LEVELS, 4, 5, 6, 7, 8, 9, 10, 11, 12]; // KFC: things are counted, like 2 drumsticks
+export const countOf = (n) => (n === 0.5 ? '½' : n === 1.5 ? '1½' : String(n));
+// "double Cheese", or at KFC "2 × Drumstick".
+export const howManyOf = (name, n, shop) => (n === 1 ? name : shop.counts ? `${countOf(n)} × ${name}` : `${howMuch(n).toLowerCase()} ${name}`);
 
 export function describeBuild(build, { byId, byKey }) {
   const size = SIZES.find(([k]) => k === build.size)[1];
@@ -219,11 +223,10 @@ export function loadShops() {
   return loadingShops;
 }
 
-// What one regular helping of an ingredient adds, in the size being made. sharing: another kind of beans is in there too.
-// alone: nothing else is on the pizza, so more cheese goes on.
-export function helping(part, size, sharing = false, alone = false) {
+// What one regular helping of an ingredient adds, in the size being made. alone: nothing else is on the pizza, so more cheese goes on.
+export function helping(part, size, alone = false) {
   const numbers = part.sizes[size];
-  const times = sharing ? numbers[0] / 2 : numbers[0];
+  const [times] = numbers;
   const [calories, protein, carbs, fat] = (alone && numbers[6]) || numbers.slice(1, 5);
   return { calories: calories * times, protein: protein * times, carbs: carbs * times, fat: fat * times };
 }
@@ -251,16 +254,14 @@ export function isChanged(order, shop) {
 // order = { shop, size, parts: { ingredient key: how much }, eaten: slices, only for a pizza, menu: name of the menu item it started from, if any }
 // From scratch: the ingredients added up. From a menu item the restaurant gives a number for in that size: that number, plus or minus what was changed.
 export function totalOfOrder(order, shop) {
-  const [shared = [], sizes = []] = shop.share ?? [];
   const start = order.menu && startOf(order, shop);
   const own = start?.numbers[order.size];
   const keys = ['calories', 'protein', 'carbs', 'fat'];
   const out = Object.fromEntries(keys.map((k, i) => [k, own ? own[i] : 0]));
   const count = (parts, sign) => {
-    const sharing = sizes.includes(order.size) && shared.every((k) => parts[k]);
     for (const [key, n] of Object.entries(parts)) {
       if (own && comesWith(key, shop)) continue; // already in the restaurant's number
-      const one = helping(shop.byKey.get(key), order.size, sharing && shared.includes(key), !own && isAlone(parts, shop)); // taking toppings off a finished pizza never adds cheese
+      const one = helping(shop.byKey.get(key), order.size, !own && isAlone(parts, shop)); // taking toppings off a finished pizza never adds cheese
       for (const k of keys) out[k] += one[k] * n * sign;
     }
   };
@@ -278,10 +279,10 @@ export function describeOrder(order, shop) {
   const [, label, noun] = size;
   const chosen = shop.parts.filter((p) => order.parts[p.key]);
   const main = shop.main ?? 'Protein';
-  const mains = chosen.filter((p) => p.group === main || shop.dishes).map((p) => p.name); // White Spot: a dish and what goes with it
+  const mains = chosen.filter((p) => p.group === main || shop.dishes).map((p) => (shop.counts ? howManyOf(p.name, order.parts[p.key], shop) : p.name)); // White Spot and KFC: everything in it
   return {
     name: start ? `${shop.name} ${start.name} (${noun.replace(/ pizza$/, '')}${changed ? ', your way' : ''})`.replace(' (pasta)', '').replace('(pasta, ', '(') : `${shop.name} ${shop.dishes ? '' : `${noun}: `}${mains.slice(0, 4).join(' + ') || `no ${main.toLowerCase()}`}${mains.length > 4 ? ` + ${mains.length - 4} more` : ''}`,
-    portion: `${shop.dishes ? '' : `${label}${order.eaten ? `, ${eatenText(size, order.eaten).replace(/^W/, 'w')}` : ''}: `}${chosen.map((p) => (order.parts[p.key] === 1 ? p.name : `${howMuch(order.parts[p.key]).toLowerCase()} ${p.name}`)).join('; ')}`,
+    portion: `${shop.dishes ? '' : `${label}${order.eaten ? `, ${eatenText(size, order.eaten).replace(/^W/, 'w')}` : ''}: `}${chosen.map((p) => howManyOf(p.name, order.parts[p.key], shop)).join('; ')}`,
     source: shop.source + (own ? (changed ? ', plus or minus your changes' : '') : shop.dishes ? ', added up from what you chose' : ', added up from the ingredients you chose'),
     ...totalOfOrder(order, shop),
   };

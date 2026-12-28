@@ -1,7 +1,7 @@
 import * as db from './db.js';
 import {
   loadFoods, searchFoods, portionsOf, amountOf, portionText,
-  SIZES, PART_GROUPS, LEVELS, SALAD_BASE, WRAP_BREAD, ITALIAN, sizeOfMenu, partsIn, recipeParts, totalOfBuild, howMuch, describeBuild,
+  SIZES, PART_GROUPS, LEVELS, PIECES, countOf, howManyOf, SALAD_BASE, WRAP_BREAD, ITALIAN, sizeOfMenu, partsIn, recipeParts, totalOfBuild, howMuch, describeBuild,
   scannedFood, isShop, loadShops, helping, looksWrong, eatenText, startOf, usualParts, totalOfOrder, describeOrder, plain,
 } from './foods.js';
 import { readAmount, sayAmount, amountOn, withAmount, findLogged, loggedName, tidyCount } from './amounts.js';
@@ -61,7 +61,7 @@ const grams = (n) => n.toLocaleString(undefined, { maximumFractionDigits: 1 });
 const add = (entries, key) => entries.reduce((sum, e) => sum + (e[key] ?? 0), 0);
 const totalsOf = (entries) => Object.fromEntries(NUMBERS.map((k) => [k, add(entries, k)]));
 
-const owner = (name) => (name.endsWith('’s') ? name : `${name}’s`); // Pita Pit’s, but not Domino’s’s
+const owner = (name) => (name.endsWith('’s') ? name : `${name}’s`); // White Spot’s, but not Domino’s’s
 const small = (name) => name.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()); // Ham becomes ham, BBQ sauce stays
 const pad = (n) => String(n).padStart(2, '0');
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -1394,15 +1394,16 @@ const shown = (n) => (n == null || n === '' ? '' : String(Math.round(n * 10) / 1
 /* ---------- Build an order: pieces shared by Subway and the other restaurants ---------- */
 
 // One ingredient: tap to add it, then choose how much.
-function partRow({ key, name }, n, detail, set) {
-  const step = (by) => set(LEVELS[Math.min(LEVELS.length - 1, Math.max(0, LEVELS.indexOf(n) + by))]);
+function partRow({ key, name }, n, detail, set, counts) {
+  const levels = counts ? PIECES : LEVELS;
+  const step = (by) => set(levels[Math.min(levels.length - 1, Math.max(0, levels.indexOf(n) + by))]);
   return h('li', { class: n ? 'on' : null },
     h('button', { type: 'button', class: 'part', 'data-key': key, 'aria-pressed': String(n > 0), onclick: () => set(n ? 0 : 1) },
       h('span', { class: 'name' }, name), h('span', { class: 'detail' }, detail)),
     n > 0 && h('div', { class: 'stepper' },
       h('button', { type: 'button', 'aria-label': `Less ${name}`, onclick: () => step(-1) }, '−'),
-      h('span', {}, howMuch(n)),
-      h('button', { type: 'button', 'aria-label': `More ${name}`, disabled: n === LEVELS.at(-1), onclick: () => step(1) }, '+')));
+      h('span', {}, counts ? countOf(n) : howMuch(n)),
+      h('button', { type: 'button', 'aria-label': `More ${name}`, disabled: n === levels.at(-1), onclick: () => step(1) }, '+')));
 }
 // One of a kind, like the bread: tapping it replaces the one before.
 const pickRow = ({ key, name }, on, detail, choose) => h('li', { class: on ? 'on' : null },
@@ -1572,12 +1573,14 @@ async function buildScreen(start, target) {
 const suggestedNote = (i) => i?.says.length > 0 && h('p', { class: 'note' }, `Suggested with ${i.says.join(' and ')}. Change what you like.`);
 const goneScreen = (name) => [h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Can’t change this one')), h('p', { class: 'empty' }, `${name} has since changed its list, so an ingredient in this order is gone. What you logged is still saved as it was.`)];
 
+const removedScreen = () => [h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Can’t change this one')), h('p', { class: 'empty' }, 'This restaurant isn’t in the app any more, so its ingredients can’t be changed. What you logged is still saved as it was, and you can still change the amount.')];
+
 /* ---------- Build an order from another restaurant ---------- */
 
 async function shopScreen(id, from) {
   const shop = (await loadShops()).find((s) => s.id === id);
   const { old } = from;
-  if (!shop) return old ? goneScreen('That restaurant') : restaurantsScreen(from.where);
+  if (!shop) return old ? removedScreen() : restaurantsScreen(from.where); // Pita Pit and barBURRITO, which the owner had taken out
   const picked = shop.menu[from.item];
   const pickedSize = picked && (shop.sizes.some(([k]) => k === from.itemSize) ? from.itemSize : picked.size);
   const order = old?.build ? structuredClone(old.build)
@@ -1628,7 +1631,7 @@ async function shopScreen(id, from) {
 
   const opened = new Set();
   const openDish = () => { opened.clear(); if (!chosenIn(shop.main).length) opened.add(partsOf(shop.main).length ? shop.main : partsOf(shop.groups[1][0])[0].group); }; // straight to the dishes
-  if (shop.dishes) openDish();
+  if (shop.main && shop.dishes) openDish();
   const sizes = h('div', { class: 'pick', role: 'group', 'aria-label': 'What you’re having' });
   const groups = h('div', { class: 'groups' });
   const amount = h('div', { class: 'slices' });
@@ -1636,9 +1639,9 @@ async function shopScreen(id, from) {
   const choice = (label, on, choose) => h('button', { type: 'button', 'aria-pressed': String(on), onclick: choose }, label);
   function row(part) {
     const n = order.parts[part.key] ?? 0;
-    const detail = `${whole(helping(part, order.size, false, !start?.numbers[order.size] && !Object.keys(order.parts).some((k) => shop.byKey.get(k).group === shop.main)).calories * (n || 1))} calories${order.eaten ? (sizeNow()[6] ? ' a slice' : ` for 1/${sizeNow()[5]} of the pizza`) : ''}${looksWrong(part, order.size) ? '. This number looks wrong' : ''}`;
+    const detail = `${whole(helping(part, order.size, !start?.numbers[order.size] && !Object.keys(order.parts).some((k) => shop.byKey.get(k).group === shop.main)).calories * (n || 1))} calories${order.eaten ? (sizeNow()[6] ? ' a slice' : ` for 1/${sizeNow()[5]} of the pizza`) : ''}${looksWrong(part, order.size) ? '. This number looks wrong' : ''}`;
     if (pickOne.get(part.group)) return pickRow(part, n > 0, detail, () => { for (const p of chosenIn(part.group)) delete order.parts[p.key]; if (!n || must(part.group)) order.parts[part.key] = 1; change(part.key); });
-    return partRow(part, n, detail, (value) => { if (value) order.parts[part.key] = value; else delete order.parts[part.key]; change(part.key); });
+    return partRow(part, n, detail, (value) => { if (value) order.parts[part.key] = value; else delete order.parts[part.key]; change(part.key); }, shop.counts);
   }
   function show(focusKey) {
     const [, , , big, crust, all, sliced] = sizeNow();
@@ -1650,7 +1653,7 @@ async function shopScreen(id, from) {
           if (name !== big) setSize((same.find((s) => s[4] === crust) ?? same[0])[0]);
         }))),
         ...(crusts.length > 1 ? [h('div', { class: 'pick', role: 'group', 'aria-label': 'Crust' }, crusts.map((s) => choice(s[4], s[0] === order.size, () => setSize(s[0]))))] : []));
-    } else sizes.replaceChildren(...shop.sizes.map(([k, label]) => choice(label, order.size === k, () => setSize(k))));
+    } else if (shop.sizes.length > 1) sizes.replaceChildren(...shop.sizes.map(([k, label]) => choice(label, order.size === k, () => setSize(k))));
     amount.hidden = !order.eaten;
     const eat = (by) => { order.eaten += by; change(); amount.querySelector(`[data-by="${by}"]`).focus({ preventScroll: true }); };
     if (order.eaten) {
@@ -1670,7 +1673,7 @@ async function shopScreen(id, from) {
     rough.hidden = !lines.length;
     rough.replaceChildren(...lines.map((line) => h('p', {}, line)));
     groups.replaceChildren(...shop.groups.filter(([group, one]) => one !== 'fixed' && partsOf(group).length).map(([group]) => groupBox(opened, group, group,
-      chosenIn(group).map((p) => (order.parts[p.key] === 1 ? p.name : `${howMuch(order.parts[p.key]).toLowerCase()} ${p.name}`)).join('; ') || 'None', partsOf(group).map(row))));
+      chosenIn(group).map((p) => howManyOf(p.name, order.parts[p.key], shop)).join('; ') || 'None', partsOf(group).map(row))));
     const t = totalOfOrder(order, shop);
     sum.replaceChildren(h('b', {}, `${whole(t.calories)} calories`), h('span', {}, macroLine(t)));
     if (focusKey) groups.querySelector(`[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
@@ -1678,6 +1681,7 @@ async function shopScreen(id, from) {
   function change(focusKey) { dirty = true; show(focusKey); }
 
   const rough = h('div', { class: 'soft rough' });
+  sizes.hidden = shop.sizes.length === 1;
   if (sizeNow()[3]) sizes.className = 'picks';
   setEaten();
   fillIn();
@@ -2563,7 +2567,7 @@ const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platfor
 async function exportBackup() {
   const profile = await inTurn(settle);
   const [entries, meals, scanned, targets, leaveOut, days, weights, plans, powder] = await Promise.all([db.allEntries(), db.allMeals(), db.allScanned(), db.getSetting('targets'), db.getSetting('leaveOut'), db.allDays(), db.allWeights(), db.allPlans(), db.getSetting('powder')]);
-  const data = { app: APP, format: 9, exportedAt: new Date().toISOString(), targets: targets ?? null, leaveOut: leaveOut ?? null, profile: profile ?? null, entries, meals, scanned, days, weights, plans, powder: powder ?? null };
+  const data = { app: APP, format: 10, exportedAt: new Date().toISOString(), targets: targets ?? null, leaveOut: leaveOut ?? null, profile: profile ?? null, entries, meals, scanned, days, weights, plans, powder: powder ?? null };
   const file = new File([JSON.stringify(data, null, 2)], `calorie-backup-${dayKey()}.json`, { type: 'application/json' });
   let shared = false;
   // iPhone Home Screen apps save files most reliably from the share sheet ("Save to Files").
@@ -2637,7 +2641,7 @@ function cleanBuild(b) {
   if (!shop && b.menu !== null && !(typeof b.menu === 'string' && BUILD_KEY.test(b.menu))) return undefined;
   const start = shop && cleanText(b.menu, 80); // the menu item it started from
   const parts = Object.entries(b.parts);
-  const good = (list) => list.length <= 60 && list.every(([k, n]) => BUILD_KEY.test(k) && LEVELS.includes(n));
+  const good = (list) => list.length <= 60 && list.every(([k, n]) => BUILD_KEY.test(k) && PIECES.includes(n));
   if (!good(parts)) return undefined;
   const aside = start && b.aside && typeof b.aside === 'object' && Object.entries(b.aside); // ingredients the chosen size has no number for
   const eaten = shop && Number.isInteger(b.eaten) && b.eaten > 0 && b.eaten <= 20 && { eaten: b.eaten }; // slices of a pizza
@@ -2701,7 +2705,7 @@ async function importBackup(file) {
   if (data?.app !== APP || !Array.isArray(data.entries)) {
     return toast('That isn’t a Calorie Tracker backup. Nothing was changed.');
   }
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9].includes(data.format)) return toast('That backup is from a newer version. Go online, reopen the app, then try again.');
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(data.format)) return toast('That backup is from a newer version. Go online, reopen the app, then try again.');
   const entries = data.entries.map(cleanEntry).filter(Boolean);
   const givenMeals = Array.isArray(data.meals) ? data.meals : []; // backups from version 1 have none
   const meals = givenMeals.map(cleanMeal).filter(Boolean);
