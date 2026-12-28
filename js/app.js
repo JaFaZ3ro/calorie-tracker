@@ -1,7 +1,7 @@
 import * as db from './db.js';
 import {
   loadFoods, searchFoods, portionsOf, amountOf, portionText,
-  SIZES, PART_GROUPS, LEVELS, SALAD_BASE, WRAP_BREAD, ITALIAN, sizeOfMenu, partsIn, recipeParts, totalOfBuild, howMuch, describeBuild,
+  SIZES, PART_GROUPS, LEVELS, PIECES, countOf, howManyOf, SALAD_BASE, WRAP_BREAD, ITALIAN, sizeOfMenu, partsIn, recipeParts, totalOfBuild, howMuch, describeBuild,
   scannedFood, isShop, loadShops, helping, looksWrong, eatenText, startOf, usualParts, totalOfOrder, describeOrder, plain,
 } from './foods.js';
 import { readAmount, sayAmount, amountOn, withAmount, findLogged, loggedName, tidyCount } from './amounts.js';
@@ -61,7 +61,7 @@ const grams = (n) => n.toLocaleString(undefined, { maximumFractionDigits: 1 });
 const add = (entries, key) => entries.reduce((sum, e) => sum + (e[key] ?? 0), 0);
 const totalsOf = (entries) => Object.fromEntries(NUMBERS.map((k) => [k, add(entries, k)]));
 
-const owner = (name) => (name.endsWith('’s') ? name : `${name}’s`); // Pita Pit’s, but not Domino’s’s
+const owner = (name) => (name.endsWith('’s') ? name : `${name}’s`); // White Spot’s, but not Domino’s’s
 const small = (name) => name.replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase()); // Ham becomes ham, BBQ sauce stays
 const pad = (n) => String(n).padStart(2, '0');
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -164,6 +164,10 @@ async function setMeals(date, count) {
   await refresh();
 }
 
+const toastDeleted = (entry) => toast(`Deleted ${entry.name}`, {
+  label: 'Undo',
+  run: guard(async () => { await db.putEntry(entry); if (!dirty) refresh(); }, 'Could not bring it back. Add it again.'),
+});
 async function moveTo(id, section) {
   const entry = await db.getEntry(id);
   if (!entry || sectionOf(entry) === section) return;
@@ -327,6 +331,39 @@ let swipe = null; // the finger: { date, x, y, dx, at, calendar, on }
 let pages = null; // the days beside this one while they move: { 1: the next day, -1: the day before }, each a promise
 let turned = false; // true while the day that was swiped to takes this one's place
 
+// Sliding a food left uncovers a bin. It only offers to delete: the food goes when the bin is tapped.
+const BIN = 76; // how far a food slides, as wide as .bin
+let slid = null; // the food slid open
+let closing = false; // true for a tap that only closes it
+const slideTo = (li, x) => { li.style.setProperty('--slid', `${x}px`); li.style.setProperty('--away', Math.min(1, -x / 40)); };
+function shut(li) {
+  if (slid === li) slid = null;
+  li.classList.remove('held');
+  slideTo(li, 0);
+  setTimeout(() => { if (slid !== li && swipe?.row !== li) { li.classList.remove('slid'); li.querySelector('.bin')?.remove(); } }, 250);
+}
+function uncover(li) {
+  if (slid && slid !== li) shut(slid);
+  if (!li.querySelector('.bin')) {
+    li.append(h('button', { class: 'bin', type: 'button', 'aria-label': `Delete ${li.querySelector('.name').textContent}`, onclick: guard(async () => {
+      const entry = await db.getEntry(li.dataset.id);
+      if (!entry) return;
+      await db.deleteEntry(entry.id);
+      slid = null;
+      await refresh();
+      toastDeleted(entry);
+    }, 'Not deleted. Try again.') }, icon('M4 7h16M10 4h4M6.5 7l.8 12.5h9.4L17.5 7M10 10.5v6M14 10.5v6')));
+  }
+  li.classList.add('slid', 'held');
+}
+$screen.addEventListener('click', (e) => {
+  if (!closing) return;
+  closing = false;
+  e.preventDefault();
+  e.stopPropagation();
+  if (slid) shut(slid);
+}, true);
+
 const pageWidth = () => document.documentElement.clientWidth;
 const placePages = (dx) => {
   $screen.style.translate = `${dx}px`;
@@ -357,7 +394,9 @@ async function glide(to) {
 }
 async function endSwipe() {
   const moved = swipe?.on && !swipe.calendar;
+  const row = swipe?.on && swipe.row;
   swipe = null;
+  if (row) return shut(row);
   const set = pages;
   if (!moved || !set) return;
   await glide(0);
@@ -366,9 +405,15 @@ async function endSwipe() {
 document.addEventListener('touchstart', (e) => {
   if (e.touches.length > 1) return endSwipe();
   const { clientX: x, clientY: y } = e.touches[0];
+  closing = false;
+  if (slid && !slid.isConnected) slid = null;
+  if (slid && !e.target.closest?.('.bin')) {
+    closing = !e.target.closest?.('.grip');
+    if (!slid.contains(e.target) || !closing) shut(slid);
+  }
   const date = $screen.querySelector('.head[data-day]')?.dataset.day;
   if (!date || pages || x < 24 || x > innerWidth - 24 || e.target.closest?.('.grip, .tabs, #toast')) return;
-  swipe = { date, x, y, dx: 0, at: e.timeStamp, calendar: e.target.closest('.calendar') };
+  swipe = { date, x, y, dx: 0, at: e.timeStamp, calendar: e.target.closest('.calendar'), food: e.target.closest('.daypart li') };
 }, { passive: true });
 // Not passive: once a touch is a swipe, the phone must not scroll with it.
 $screen.addEventListener('touchmove', (e) => {
@@ -382,10 +427,16 @@ $screen.addEventListener('touchmove', (e) => {
     if (!e.cancelable) return; // the page is still rolling on from a scroll
     swipe.on = true;
     swipe.start = clientX; // begins without a jump
-    if (!swipe.calendar) { pages = {}; $screen.className = 'turning'; }
+    if (swipe.food && (dx < 0 || slid === swipe.food)) { swipe.row = swipe.food; swipe.from = slid === swipe.food ? -BIN : 0; uncover(swipe.row); }
+    else if (!swipe.calendar) { pages = {}; $screen.className = 'turning'; }
   }
   if (e.cancelable) e.preventDefault();
   swipe.dx = clientX - swipe.start;
+  if (swipe.row) {
+    const at = Math.min(0, swipe.from + swipe.dx);
+    slideTo(swipe.row, at < -BIN ? -BIN + (at + BIN) / 5 : at);
+    return;
+  }
   if (swipe.calendar || !swipe.dx) return;
   const side = swipe.dx < 0 ? 1 : -1;
   const atEnd = side > 0 && swipe.date >= lastDay();
@@ -395,8 +446,15 @@ $screen.addEventListener('touchmove', (e) => {
 }, { passive: false });
 document.addEventListener('touchend', async (e) => {
   if (!swipe?.on) { swipe = null; return; }
-  const { x, at, date, calendar } = swipe;
+  const { x, at, date, calendar, row, from } = swipe;
   const dx = e.changedTouches[0].clientX - x;
+  if (row) {
+    swipe = null;
+    if (from ? dx > 24 : dx > -36) return shut(row);
+    slid = row;
+    row.classList.remove('held');
+    return slideTo(row, -BIN);
+  }
   const far = Math.abs(dx) > 80 || (Math.abs(dx) > 30 && Math.abs(dx) / (e.timeStamp - at) > 0.4);
   const side = dx < 0 ? 1 : -1;
   if (far && calendar) calendar.querySelector(dx < 0 ? '.after' : '.before').click();
@@ -437,7 +495,7 @@ async function dayScreen(date) {
     hasTargets && !targets.calories && h('p', { class: 'note' }, 'Your calorie bar is missing because no calorie target is saved. Check your grams in Settings, then tap Save targets. ', h('a', { href: '#settings' }, 'Open Settings')),
     !entries.length && h('p', { class: 'empty soft' }, isToday ? 'Nothing logged yet today. Tap + to add a food.' : ahead ? 'Nothing logged for this day yet.' : 'Nothing logged on this day.'),
     dayParts(entries, date, counts?.[date]),
-    entries.length > 0 && h('p', { class: 'empty soft' }, 'Tap a food to change or delete it. Drag it by the dots to move it to another meal.'),
+    entries.length > 0 && h('p', { class: 'empty soft' }, 'Tap a food to change it. Slide it left to delete it. Drag it by the dots to move it to another meal.'),
     ...(isToday ? plannedToday(planned, entries, targets, next) : ahead && targets?.calories ? plannedAhead(planned, entries, date) : []),
     weight && h('a', { class: 'open weigh', href: '#weight' }, weighed ? `Weight this morning: ${kilos(weighed.kg)}` : 'Log your morning weight'),
     h('div', { class: 'dock' }, isToday && h('a', { class: 'btn', href: '#suggest' }, 'Suggest a meal'), h('a', { class: 'btn main', href: isToday ? '#add' : `#add/${date}` }, isToday ? 'Add food' : 'Add food to this day')),
@@ -989,10 +1047,7 @@ async function foodScreen(entry, where) {
     await db.deleteEntry(entry.id);
     dirty = false;
     back(entry.date);
-    toast(`Deleted ${entry.name}`, {
-      label: 'Undo',
-      run: guard(async () => { await db.putEntry(entry); if (!dirty) refresh(); }, 'Could not bring it back. Add it again.'),
-    });
+    toastDeleted(entry);
   }, 'Not deleted. Try again.');
 
   // Everything under the Food box: foods eaten before, matches from the food list, and Create a meal.
@@ -1339,15 +1394,16 @@ const shown = (n) => (n == null || n === '' ? '' : String(Math.round(n * 10) / 1
 /* ---------- Build an order: pieces shared by Subway and the other restaurants ---------- */
 
 // One ingredient: tap to add it, then choose how much.
-function partRow({ key, name }, n, detail, set) {
-  const step = (by) => set(LEVELS[Math.min(LEVELS.length - 1, Math.max(0, LEVELS.indexOf(n) + by))]);
+function partRow({ key, name }, n, detail, set, counts) {
+  const levels = counts ? PIECES : LEVELS;
+  const step = (by) => set(levels[Math.min(levels.length - 1, Math.max(0, levels.indexOf(n) + by))]);
   return h('li', { class: n ? 'on' : null },
     h('button', { type: 'button', class: 'part', 'data-key': key, 'aria-pressed': String(n > 0), onclick: () => set(n ? 0 : 1) },
       h('span', { class: 'name' }, name), h('span', { class: 'detail' }, detail)),
     n > 0 && h('div', { class: 'stepper' },
       h('button', { type: 'button', 'aria-label': `Less ${name}`, onclick: () => step(-1) }, '−'),
-      h('span', {}, howMuch(n)),
-      h('button', { type: 'button', 'aria-label': `More ${name}`, disabled: n === LEVELS.at(-1), onclick: () => step(1) }, '+')));
+      h('span', {}, counts ? countOf(n) : howMuch(n)),
+      h('button', { type: 'button', 'aria-label': `More ${name}`, disabled: n === levels.at(-1), onclick: () => step(1) }, '+')));
 }
 // One of a kind, like the bread: tapping it replaces the one before.
 const pickRow = ({ key, name }, on, detail, choose) => h('li', { class: on ? 'on' : null },
@@ -1368,13 +1424,13 @@ function groupBox(opened, group, label, chosen, rows) {
 }
 
 // The buttons and the running total, and saving to a day, to a meal, or over the old order.
-function orderForm({ start, where, itemAt, editing, old, made: one, anything, idea: suggested }, choices, groups, sum) {
+function orderForm({ start, where, itemAt, editing, old, made: one, anything, nothing = 'Choose at least one thing to put on it.', idea: suggested }, choices, groups, sum) {
   const times = suggested ? 1 : old?.times ?? 1; // two of the same order: the ingredients are for one
   const made = () => withAmount(one(), times);
   const save = guard(async (event) => {
     event.preventDefault();
     clearErrors(form);
-    if (!anything()) return toast('Choose at least one thing to put on it.');
+    if (!anything()) return toast(nothing);
     if (start === 'item' || where === 'meal') {
       draft ??= newDraft();
       if (start === 'item') draft.items[itemAt] = mealItem(made());
@@ -1399,7 +1455,7 @@ function orderForm({ start, where, itemAt, editing, old, made: one, anything, id
     choices, groups,
     suggested && keepIdea(() => { const item = made(); return { name: item.name, kind: 'takeaway', items: anything() ? [mealItem(item)] : [] }; }),
     !forMeal && !old && !suggested && h('button', { class: 'btn', type: 'button', onclick: () => {
-      if (!anything()) return toast('Choose at least one thing to put on it.');
+      if (!anything()) return toast(nothing);
       const item = made();
       startMeal({ name: item.name, items: [mealItem(item)] });
     } }, 'Save as a meal'),
@@ -1517,12 +1573,14 @@ async function buildScreen(start, target) {
 const suggestedNote = (i) => i?.says.length > 0 && h('p', { class: 'note' }, `Suggested with ${i.says.join(' and ')}. Change what you like.`);
 const goneScreen = (name) => [h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Can’t change this one')), h('p', { class: 'empty' }, `${name} has since changed its list, so an ingredient in this order is gone. What you logged is still saved as it was.`)];
 
+const removedScreen = () => [h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Can’t change this one')), h('p', { class: 'empty' }, 'This restaurant isn’t in the app any more, so its ingredients can’t be changed. What you logged is still saved as it was, and you can still change the amount.')];
+
 /* ---------- Build an order from another restaurant ---------- */
 
 async function shopScreen(id, from) {
   const shop = (await loadShops()).find((s) => s.id === id);
   const { old } = from;
-  if (!shop) return old ? goneScreen('That restaurant') : restaurantsScreen(from.where);
+  if (!shop) return old ? removedScreen() : restaurantsScreen(from.where); // Pita Pit and barBURRITO, which the owner had taken out
   const picked = shop.menu[from.item];
   const pickedSize = picked && (shop.sizes.some(([k]) => k === from.itemSize) ? from.itemSize : picked.size);
   const order = old?.build ? structuredClone(old.build)
@@ -1564,13 +1622,16 @@ async function shopScreen(id, from) {
       else if (!part.sizes[size] || !optional(key)) setAside[key] = n;
     }
     fillIn();
-    const lost = Object.keys(setAside).map((k) => shop.byKey.get(k)).filter((p) => !must(p.group) && partsOf(p.group).length && !(pickOne.get(p.group) && sizeNow()[5] === 1) && !(pickOne.get(p.group) && chosenIn(p.group).length)
+    if (shop.dishes) openDish();
+    const lost = Object.keys(setAside).map((k) => shop.byKey.get(k)).filter((p) => !(shop.dishes && p.group === shop.main) && !must(p.group) && (shop.dishes || partsOf(p.group).length) && !(pickOne.get(p.group) && sizeNow()[5] === 1) && !(pickOne.get(p.group) && chosenIn(p.group).length)
       && !(start?.numbers[size] && start.parts[p.key])).map((p) => p.name); // still counted in the restaurant's own number
-    if (lost.length) toast(`${shop.name} gives no numbers for this size of: ${lost.join(', ')}. Taken off.`);
+    if (lost.length) toast(shop.dishes ? `Not offered with this, so taken off: ${lost.join(', ')}.` : `${shop.name} gives no numbers for this size of: ${lost.join(', ')}. Taken off.`);
     change();
   }
 
   const opened = new Set();
+  const openDish = () => { opened.clear(); if (!chosenIn(shop.main).length) opened.add(partsOf(shop.main).length ? shop.main : partsOf(shop.groups[1][0])[0].group); }; // straight to the dishes
+  if (shop.main && shop.dishes) openDish();
   const sizes = h('div', { class: 'pick', role: 'group', 'aria-label': 'What you’re having' });
   const groups = h('div', { class: 'groups' });
   const amount = h('div', { class: 'slices' });
@@ -1578,9 +1639,9 @@ async function shopScreen(id, from) {
   const choice = (label, on, choose) => h('button', { type: 'button', 'aria-pressed': String(on), onclick: choose }, label);
   function row(part) {
     const n = order.parts[part.key] ?? 0;
-    const detail = `${whole(helping(part, order.size, false, !start?.numbers[order.size] && !Object.keys(order.parts).some((k) => shop.byKey.get(k).group === shop.main)).calories * (n || 1))} calories${order.eaten ? (sizeNow()[6] ? ' a slice' : ` for 1/${sizeNow()[5]} of the pizza`) : ''}${looksWrong(part, order.size) ? '. This number looks wrong' : ''}`;
+    const detail = `${whole(helping(part, order.size, !start?.numbers[order.size] && !Object.keys(order.parts).some((k) => shop.byKey.get(k).group === shop.main)).calories * (n || 1))} calories${order.eaten ? (sizeNow()[6] ? ' a slice' : ` for 1/${sizeNow()[5]} of the pizza`) : ''}${looksWrong(part, order.size) ? '. This number looks wrong' : ''}`;
     if (pickOne.get(part.group)) return pickRow(part, n > 0, detail, () => { for (const p of chosenIn(part.group)) delete order.parts[p.key]; if (!n || must(part.group)) order.parts[part.key] = 1; change(part.key); });
-    return partRow(part, n, detail, (value) => { if (value) order.parts[part.key] = value; else delete order.parts[part.key]; change(part.key); });
+    return partRow(part, n, detail, (value) => { if (value) order.parts[part.key] = value; else delete order.parts[part.key]; change(part.key); }, shop.counts);
   }
   function show(focusKey) {
     const [, , , big, crust, all, sliced] = sizeNow();
@@ -1592,7 +1653,7 @@ async function shopScreen(id, from) {
           if (name !== big) setSize((same.find((s) => s[4] === crust) ?? same[0])[0]);
         }))),
         ...(crusts.length > 1 ? [h('div', { class: 'pick', role: 'group', 'aria-label': 'Crust' }, crusts.map((s) => choice(s[4], s[0] === order.size, () => setSize(s[0]))))] : []));
-    } else sizes.replaceChildren(...shop.sizes.map(([k, label]) => choice(label, order.size === k, () => setSize(k))));
+    } else if (shop.sizes.length > 1) sizes.replaceChildren(...shop.sizes.map(([k, label]) => choice(label, order.size === k, () => setSize(k))));
     amount.hidden = !order.eaten;
     const eat = (by) => { order.eaten += by; change(); amount.querySelector(`[data-by="${by}"]`).focus({ preventScroll: true }); };
     if (order.eaten) {
@@ -1612,7 +1673,7 @@ async function shopScreen(id, from) {
     rough.hidden = !lines.length;
     rough.replaceChildren(...lines.map((line) => h('p', {}, line)));
     groups.replaceChildren(...shop.groups.filter(([group, one]) => one !== 'fixed' && partsOf(group).length).map(([group]) => groupBox(opened, group, group,
-      chosenIn(group).map((p) => (order.parts[p.key] === 1 ? p.name : `${howMuch(order.parts[p.key]).toLowerCase()} ${p.name}`)).join('; ') || 'None', partsOf(group).map(row))));
+      chosenIn(group).map((p) => howManyOf(p.name, order.parts[p.key], shop)).join('; ') || 'None', partsOf(group).map(row))));
     const t = totalOfOrder(order, shop);
     sum.replaceChildren(h('b', {}, `${whole(t.calories)} calories`), h('span', {}, macroLine(t)));
     if (focusKey) groups.querySelector(`[data-key="${CSS.escape(focusKey)}"]`)?.focus({ preventScroll: true });
@@ -1620,12 +1681,14 @@ async function shopScreen(id, from) {
   function change(focusKey) { dirty = true; show(focusKey); }
 
   const rough = h('div', { class: 'soft rough' });
+  sizes.hidden = shop.sizes.length === 1;
   if (sizeNow()[3]) sizes.className = 'picks';
   setEaten();
   fillIn();
   const form = orderForm({
     ...from,
     made: () => ({ ...describeOrder(order, shop), build: structuredClone({ ...order, ...(start && { aside: setAside }) }) }),
+    ...(shop.dishes && { nothing: 'Choose at least one thing first.' }),
     anything: () => Object.keys(order.parts).some((k) => !must(shop.byKey.get(k).group)),
   }, shop.sizes[0][3] ? h('div', {}, sizes, amount) : sizes, h('div', {}, groups, rough), sum);
   show();
@@ -1634,8 +1697,8 @@ async function shopScreen(id, from) {
     suggestedNote(from.idea),
     form,
     h('div', { class: 'note published' },
-      !start && h('p', {}, `This adds up ${owner(shop.name)} published number for each ingredient.`),
-      shop.parts.some((p) => Object.keys(p.sizes).some((k) => looksWrong(p, k))) && h('p', {}, `“This number looks wrong” means ${owner(shop.name)} own numbers for that ingredient don’t add up. They are shown exactly as published, so treat them with care.`),
+      !start && h('p', {}, `This adds up ${owner(shop.name)} published number for each ${shop.dishes ? 'thing you choose' : 'ingredient'}.`),
+      shop.parts.some((p) => Object.keys(p.sizes).some((k) => looksWrong(p, k))) && h('p', {}, `“This number looks wrong” means ${owner(shop.name)} own numbers for that ${shop.dishes ? 'item' : 'ingredient'} don’t add up. They are shown exactly as published, so treat them with care.`),
       ...shop.notes.map((note) => h('p', {}, note)),
       h('p', {}, `Source: ${shop.source}`)),
   ];
@@ -2504,7 +2567,7 @@ const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platfor
 async function exportBackup() {
   const profile = await inTurn(settle);
   const [entries, meals, scanned, targets, leaveOut, days, weights, plans, powder] = await Promise.all([db.allEntries(), db.allMeals(), db.allScanned(), db.getSetting('targets'), db.getSetting('leaveOut'), db.allDays(), db.allWeights(), db.allPlans(), db.getSetting('powder')]);
-  const data = { app: APP, format: 9, exportedAt: new Date().toISOString(), targets: targets ?? null, leaveOut: leaveOut ?? null, profile: profile ?? null, entries, meals, scanned, days, weights, plans, powder: powder ?? null };
+  const data = { app: APP, format: 10, exportedAt: new Date().toISOString(), targets: targets ?? null, leaveOut: leaveOut ?? null, profile: profile ?? null, entries, meals, scanned, days, weights, plans, powder: powder ?? null };
   const file = new File([JSON.stringify(data, null, 2)], `calorie-backup-${dayKey()}.json`, { type: 'application/json' });
   let shared = false;
   // iPhone Home Screen apps save files most reliably from the share sheet ("Save to Files").
@@ -2578,7 +2641,7 @@ function cleanBuild(b) {
   if (!shop && b.menu !== null && !(typeof b.menu === 'string' && BUILD_KEY.test(b.menu))) return undefined;
   const start = shop && cleanText(b.menu, 80); // the menu item it started from
   const parts = Object.entries(b.parts);
-  const good = (list) => list.length <= 60 && list.every(([k, n]) => BUILD_KEY.test(k) && LEVELS.includes(n));
+  const good = (list) => list.length <= 60 && list.every(([k, n]) => BUILD_KEY.test(k) && PIECES.includes(n));
   if (!good(parts)) return undefined;
   const aside = start && b.aside && typeof b.aside === 'object' && Object.entries(b.aside); // ingredients the chosen size has no number for
   const eaten = shop && Number.isInteger(b.eaten) && b.eaten > 0 && b.eaten <= 20 && { eaten: b.eaten }; // slices of a pizza
@@ -2642,7 +2705,7 @@ async function importBackup(file) {
   if (data?.app !== APP || !Array.isArray(data.entries)) {
     return toast('That isn’t a Calorie Tracker backup. Nothing was changed.');
   }
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9].includes(data.format)) return toast('That backup is from a newer version. Go online, reopen the app, then try again.');
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(data.format)) return toast('That backup is from a newer version. Go online, reopen the app, then try again.');
   const entries = data.entries.map(cleanEntry).filter(Boolean);
   const givenMeals = Array.isArray(data.meals) ? data.meals : []; // backups from version 1 have none
   const meals = givenMeals.map(cleanMeal).filter(Boolean);

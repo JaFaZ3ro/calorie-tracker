@@ -652,11 +652,24 @@ async function suggestLogic(t) {
     assert(either.ideas.some((i) => i.place) && either.ideas.every((i) => i.place || i.meal.quick)); // restaurants are not filtered by it
     const natural = await find({ wish: { whole: true } }); assert(natural.ideas.length && natural.ideas.every((i) => i.meal?.whole)); // restaurants never count
     const out = await find({ wish: { kind: 'takeaway' } }); assert(out.ideas.every((i) => i.place));
-    assert.deepEqual([...new Set(out.ideas.map((i) => i.place))].sort(), ['barburrito', 'chipotle', 'dominos', 'jjbean', 'pitapit', 'subway', 'tims']);
+    assert.deepEqual([...new Set(out.ideas.map((i) => i.place))].sort(), ['chipotle', 'dominos', 'jjbean', 'kfc', 'subway', 'tims', 'whitespot']);
     assert.equal(new Set(out.ideas.slice(0, 3).map((i) => i.place)).size, 3); // three different places
   });
+  await check('KFC: ideas are real meals, counted, and Never suggest knows it is chicken', async () => {
+    const ideas = async (never = [], calories = 600) => (await find({ wish: { kind: 'takeaway', calories }, now: 'dinner', never, closed: ['subway', 'chipotle', 'whitespot', 'dominos', 'jjbean', 'tims'] })).ideas;
+    const some = await ideas(); assert(some.length > 10 && some.every((i) => i.build.shop === 'kfc' && i.says.length <= 1)); assert(some.some((i) => /2 × Original Recipe drumstick/.test(i.name)) && some.some((i) => /Zinger/.test(i.name)));
+    assert(!some.some((i) => /Pepsi|dip|large|20 wings/i.test(i.name))); for (const never of ['meat', 'eggs', 'dairy', 'gluten', 'chicken']) assert.deepEqual((await ideas([never])).map((i) => i.name), []);
+  });
+  await check('White Spot: ideas suit the meal, never use a wrong number, and Never suggest is careful', async () => {
+    const ideas = async (now, never = []) => (await find({ wish: { kind: 'takeaway', calories: 700 }, now, never, closed: ['subway', 'chipotle', 'kfc', 'dominos', 'jjbean', 'tims'] })).ideas;
+    const [morning, lunch] = [await ideas('breakfast'), await ideas('lunch')]; const names = (l) => l.map((i) => i.name).join('; ');
+    assert(/omelette|benedict|benny|hash|Sunny|breakfast/i.test(names(morning.slice(0, 6))), names(morning.slice(0, 6))); assert(/burger/.test(names(lunch)) && !/benedict|pancakes/i.test(names(lunch))); assert(!/Sirloin|vegan|Pirate/.test(names([...morning, ...lunch])));
+    assert([...morning, ...lunch].every((i) => i.build.shop === 'whitespot' && i.says.length <= 1)); assert(lunch.some((i) => i.says.length && Object.keys(i.build.parts).length === 2));
+    const meatless = names([...await ideas('lunch', ['meat']), ...await ideas('breakfast', ['meat'])]); assert(meatless && !/Legendary|Double Double|bigger|BC chicken|Club|beef|benedict$|Denver|Cheesesteak/i.test(meatless.replace(/Charred tomato & spinach benedict/g, '')), meatless);
+    assert(!/steelhead|prawn|shrimp|salmon|fish/i.test(names(await ideas('lunch', ['fish'])))); assert(!/Thai|Panang/.test(names(await ideas('lunch', ['nuts']))));
+  });
   await check('Tim Hortons: ideas suit the meal, and Never suggest knows what is in them', async () => {
-    const names = async (now, never = []) => (await find({ wish: { kind: 'takeaway', calories: { snack: 250, breakfast: 400 }[now] ?? 600 }, now, never, closed: ['subway', 'chipotle', 'barburrito', 'pitapit', 'dominos', 'jjbean'], eaten: { calories: 500, protein: 20, carbs: 50, fat: 20 } })).ideas.map((i) => i.name).join('; ');
+    const names = async (now, never = []) => (await find({ wish: { kind: 'takeaway', calories: { snack: 250, breakfast: 400 }[now] ?? 600 }, now, never, closed: ['subway', 'chipotle', 'kfc', 'dominos', 'jjbean', 'whitespot'], eaten: { calories: 500, protein: 20, carbs: 50, fat: 20 } })).ideas.map((i) => i.name).join('; ');
     const [breakfast, lunch, snack] = [await names('breakfast'), await names('lunch'), await names('snack')];
     assert(/English muffin/.test(breakfast) && !/donut/.test(breakfast) && breakfast.indexOf('English muffin') < breakfast.indexOf('loaded')); assert(/loaded bowl/.test(lunch) && !/donut|coffee|Capp|English muffin/.test(lunch)); assert(/Protein latte/.test(snack) && !/Iced Capp|quencher|syrup$/.test(snack));
     assert(/parfait/i.test(snack) && /Reese/.test(snack)); assert(!/parfait|Reese|pecan|walnut/i.test(await names('snack', ['nuts']))); // the allergen sheet says so
@@ -756,7 +769,7 @@ async function suggestScreens(t) {
   await check('says when nothing fits, and when the calories are used up', async () => {
     await page.getByText('Suggest a meal', { exact: true }).click(); await page.getByRole('button', { name: 'Use all 240' }).click(); await has('About 240 calories'); assert.equal(await page.getByRole('button', { name: /^Use all/ }).count(), 0);
     await t.addFood({ name: 'Oil', calories: 180, protein: 0, carbs: 0, fat: 20 }); await page.getByText('Suggest a meal', { exact: true }).click(); await h1('Suggest a Meal'); await has('That’s 140 more than the 60 you have left today'); const leave = (value) => page.evaluate((v) => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const store = r.result.transaction('settings', 'readwrite').objectStore('settings'); (v ? store.put({ key: 'leaveOut', value: v }) : store.delete('leaveOut')).onsuccess = () => { r.result.close(); ok(); }; }; }), value);
-    await leave({ closed: ['subway', 'chipotle', 'barburrito', 'pitapit', 'jjbean', 'tims'], never: [], updatedAt: 1 }); await page.locator('#calories').fill('950'); await press('Low fat'); await press('Takeaway'); await page.getByText('Show ideas').click(); await has('Nothing fits this well'); assert(await page.locator('.ideas .off').count() > 0); await has(/over on fat|calories under/); await seen('68-nothing-fits'); await leave(null); await page.locator('.back').click(); await press('Fits my day'); await press('Either');
+    await leave({ closed: ['subway', 'chipotle', 'kfc', 'jjbean', 'tims', 'whitespot'], never: [], updatedAt: 1 }); await page.locator('#calories').fill('950'); await press('Low fat'); await press('Takeaway'); await page.getByText('Show ideas').click(); await has('Nothing fits this well'); assert(await page.locator('.ideas .off').count() > 0); await has(/over on fat|calories under/); await seen('68-nothing-fits'); await leave(null); await page.locator('.back').click(); await press('Fits my day'); await press('Either');
     await t.addFood({ name: 'Cake', calories: 400, protein: 4, carbs: 50, fat: 20 }); await open(); await has('You’ve reached your calories for today, 340 over'); assert.equal(await page.getByText(/Takes you [\d,]+ calories over/).count(), 3); await seen('69-over');
     await page.locator('.back').click(); await h1('Suggest a Meal'); assert.equal(await page.locator('#calories').inputValue(), '200'); await has('You’ve reached your calories for today, 340 over'); assert.equal(await page.getByRole('button', { name: /^Use all/ }).count(), 0);
   });
@@ -773,7 +786,7 @@ async function suggestScreens(t) {
   await check('backups carry the choices and marks, and importing never drops a word', async () => {
     await tab('Saved Meals'); await page.locator('.meals').getByText('Rice bowl').click(); await h1('Change Meal'); await press('Home-made'); await seen('71-mark'); await press('Save meal'); await toast('Saved Rice bowl');
     await tab('Settings'); const [file] = await Promise.all([page.waitForEvent('download'), press('Export Backup')]); const saved = JSON.parse(fs.readFileSync(await file.path(), 'utf8'));
-    assert.equal(saved.format, 9); assert.deepEqual(saved.leaveOut.never, ['mushrooms', 'eggs', 'fish']); assert.deepEqual(saved.leaveOut.closed, ['dominos']); assert.equal(saved.meals.find((m) => m.id === 'm1').kind, 'home');
+    assert.equal(saved.format, 10); assert.deepEqual(saved.leaveOut.never, ['mushrooms', 'eggs', 'fish']); assert.deepEqual(saved.leaveOut.closed, ['dominos']); assert.equal(saved.meals.find((m) => m.id === 'm1').kind, 'home');
     const now = async () => { const v = (await stored('settings')).find((s) => s.key === 'leaveOut')?.value; return v && [v.closed, v.never]; };
     const imp = async (d) => { await t.imp({ app: 'calorie-tracker', entries: [], ...d }); await toast('Import done'); await page.evaluate(() => { document.getElementById('toast').hidden = true; document.getElementById('toast').textContent = ''; }); };
     for (const format of [1, 2, 3]) { await imp({ format }); assert.deepEqual(await now(), [['dominos'], ['mushrooms', 'eggs', 'fish']]); } // old backups know nothing about it
@@ -783,7 +796,7 @@ async function suggestScreens(t) {
     await imp({ format: 4, leaveOut: { closed: 'x', never: [null, 7, '  ', { a: 1 }], updatedAt: 'x' } }); assert.deepEqual((await now())[1], ['mushrooms', 'eggs', 'fish', 'olive']);
     await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['settings', 'meals'], 'readwrite'); tx.objectStore('settings').delete('leaveOut'); tx.objectStore('meals').clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
     await imp(saved); assert.deepEqual(await now(), [['dominos'], ['mushrooms', 'eggs', 'fish']]); assert.equal((await stored('meals')).find((m) => m.id === 'm1').kind, 'home'); // onto an empty phone
-    await t.imp({ ...saved, format: 10 }); await toast('newer version');
+    await t.imp({ ...saved, format: 11 }); await toast('newer version');
   });
   await check('works offline', async () => {
     await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await page.waitForFunction(() => navigator.serviceWorker.controller);
@@ -929,15 +942,11 @@ async function templates(t) {
     // The sauce picked since wins over the one set aside: 110 + 25 + 50 + 10 + 10.
     await pizza('Hawaiian pizza'); await press('Stuffed'); await open('Sauce'); await part('Alfredo sauce'); await press('Hand tossed'); await sum('205 calories');
   });
-  await check('starts from the menus of Chipotle, Pita Pit and Subway; barBURRITO has none', async () => {
+  await check('starts from the menus of Chipotle and Subway', async () => {
     const pick = async (shop, item) => { await page.goto(url + '#today'); await h1('Today'); await page.goto(url + '#restaurants'); await h1('Pick a Restaurant'); await page.locator('.list').getByText(shop, { exact: true }).click(); await h1(shop); await page.locator('.list, .menu').getByText(item, { exact: true }).click(); await h1(item); };
     await pick('Chipotle', 'Double High Protein Burrito'); await sum('830 calories'); await sum('Protein 80'); await open('Protein'); await press('Less Chicken'); await sum('740 calories'); // Chipotle says 840 and 79; one and a half times the chicken is 90 less
-    await pick('Pita Pit', 'Chicken Bruschetta'); await sum('910 calories'); await open('Toppings'); await part('Feta cheese'); await sum('780 calories'); await part('Feta cheese'); await press('Small pita'); await sum('530 calories'); await press('Large bowl'); await sum('760 calories'); await open('Rice'); await part('Rice'); await sum('1,030 calories'); await shot('38-pitapit-template');
-    await press('Add to meal'); await h1('Create a Meal'); await has('Pita Pit Chicken Bruschetta (large bowl, your way)');
-    await pick('Pita Pit', 'Zesty Chicken & Bacon'); await page.locator('.rough', { hasText: 'garlic plus seasoning' }).waitFor();
     await page.goto(url + '#restaurants'); await h1('Pick a Restaurant'); await page.locator('.list').getByText('Subway', { exact: true }).click(); await h1('Subway'); await open('Classic sub'); await page.locator('details[open]').getByText('Black Forest Ham', { exact: true }).click(); await h1('Black Forest Ham'); await sum('430 calories'); await page.locator('.back').click(); await h1('Subway');
-    await page.goto(url + '#restaurants'); await h1('Pick a Restaurant'); await page.locator('.list').getByText('barBURRITO', { exact: true }).click(); await h1('Build Your barBURRITO'); await has('doesn’t publish what goes in its menu items');
-    await page.setViewportSize({ width: 320, height: 568 }); for (const id of ['dominos', 'subway', 'chipotle', 'pitapit']) { await page.goto(url + `#start/${id}`); await page.getByText('Start from scratch').waitFor(); for (const s of await page.locator('.menu summary').all()) { await s.click(); await noSideways(); } await noSideways(); await t.noCuts(id); }
+    await page.setViewportSize({ width: 320, height: 568 }); for (const id of ['dominos', 'subway', 'chipotle']) { await page.goto(url + `#start/${id}`); await page.getByText('Start from scratch').waitFor(); for (const s of await page.locator('.menu summary').all()) { await s.click(); await noSideways(); } await noSideways(); await t.noCuts(id); }
   });
 }
 async function otherRestaurants(t) {
@@ -947,7 +956,7 @@ async function otherRestaurants(t) {
   const part = (name) => page.locator('details[open] .part').filter({ has: page.getByText(name, { exact: true }) }).click();
   const sum = async (text) => { try { await page.locator('.sum', { hasText: text }).waitFor(); } catch { assert.equal(await page.locator('.sum').innerText(), text); } };
   const scratch = async (name, title) => { await h1(name); await page.getByText('Start from scratch').click(); await h1(title); };
-  const start = async (name, title) => { await page.goto(url + '#today'); await h1('Today'); await page.goto(url + '#restaurants'); await h1('Pick a Restaurant'); await page.locator('.list').getByText(name, { exact: true }).click(); if (name === 'barBURRITO') await h1(title); else await scratch(name, title); };
+  const start = async (name, title) => { await page.goto(url + '#today'); await h1('Today'); await page.goto(url + '#restaurants'); await h1('Pick a Restaurant'); await page.locator('.list').getByText(name, { exact: true }).click(); if (['KFC', 'White Spot'].includes(name)) await h1(title); else await scratch(name, title); };
   await seed();
   await check('Chipotle: burrito, bowl and tacos add up, and can be changed after logging', async () => {
     await tab('Add Food'); await page.locator('[name=name]').fill('chipotle'); await page.getByText('Build a Chipotle order').click(); await scratch('Chipotle', 'Build Your Chipotle');
@@ -958,23 +967,6 @@ async function otherRestaurants(t) {
     await press('Add food'); await h1('Today'); await page.locator('.list').getByText('Chipotle burrito: Chicken').click();
     await has('Source: Chipotle Canada nutrition PDF, October 2024'); await page.getByText('Change ingredients').click(); await sum('1,170 calories');
     await open('Protein'); await press('More Chicken'); await press('More Chicken'); await sum('1,350 calories'); await press('Save changes'); await h1('Today'); await t.details(); await has('1,350');
-  });
-  await check('barBURRITO: its own size rules, shared beans, and flagged numbers', async () => {
-    await start('barBURRITO', 'Build Your barBURRITO'); await press('Regular burrito'); await open('Protein'); await part('Mild chicken');
-    await open('Beans, rice and cheese'); await part('Black beans'); await sum('681 calories'); await part('Pinto beans'); await sum('681 calories'); await open('Protein'); await page.locator('details[open]').getByText('This number looks wrong').first().waitFor();
-    await press('Large burrito'); await sum('934 calories'); await shot('26-barburrito');
-    await start('barBURRITO', 'Build Your barBURRITO'); await press('3 tacos'); await open('Tortilla'); await part('Hard shell'); await open('Protein'); await part('Fish'); await open('Beans, rice and cheese'); await part('Cheese'); await sum('975 calories');
-  });
-  await check('Pita Pit: sizes, missing sizes, meals and backups', async () => {
-    await start('Pita Pit', 'Build Your Pita Pit'); await open('Protein'); await part('Pepperoni'); await sum('260 calories'); await press('Regular pita'); await toast('no numbers for this size of: Pepperoni'); await sum('150 calories');
-    await press('Small pita'); await sum('260 calories'); await part('Pepperoni'); await press('Regular pita');
-    await part('Gyro'); await open('Toppings'); await part('Feta cheese'); await open('Sauces'); await part('Tzatziki'); await sum('660 calories'); await press('XL pita'); await sum('1,170 calories'); await press('Large bowl'); await sum('510 calories'); await press('XL pita');
-    await page.setViewportSize({ width: 320, height: 568 }); await noSideways(); await t.noCuts('Pita Pit'); await shot('27-pitapit-small');
-    await press('Add to meal'); await h1('Create a Meal'); await has('Total: 1,170 calories'); await page.locator('[name=name]').fill('Gyro XL'); await press('Save meal'); await h1('Saved Meals');
-    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]);
-    const b = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); await toast('Backup exported'); assert.equal(b.meals[0].items[0].build.shop, 'pitapit');
-    b.meals[0].id = 'again'; b.meals[0].name = 'Gyro again'; await t.imp(b); await toast('1 added');
-    await tab('Saved Meals'); await page.getByText('Gyro again').first().click(); await page.locator('.items').waitFor(); await page.getByText('Change ingredients').click(); await sum('1,170 calories');
   });
   // Added up by hand from pages 2 to 14 and 19 of Domino's Canada guide.
   const eaten = (text) => page.locator('.slices', { hasText: text }).waitFor();
@@ -1008,6 +1000,38 @@ async function otherRestaurants(t) {
     await tab('Saved Meals'); await page.getByText('Pizza again').first().click(); await page.locator('.items').waitFor(); await page.getByText('Change ingredients').click(); await sum('1,470 calories'); await eaten('Whole pizza (6 slices)');
     const shop = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/restaurants.json'), 'utf8')).find((x) => x.id === 'dominos'); const has13 = (n) => 'xlhand' in shop.parts.find((q) => q[0] === n)[2];
     assert.deepEqual(['Ham', 'Tomatoes', 'Donair meat', 'Pepperoni', 'Bacon'].map(has13), [false, false, false, true, true]); // printed beside the wrong numbers
+  });
+  await check('White Spot: a dish with sides and sauces, changed later, and what it says when numbers look wrong', async () => {
+    await start('White Spot', 'Build Your White Spot'); await t.noCuts('White Spot'); await shot('133-whitespot'); await page.locator('details[open]').getByText('Legendary burger').waitFor(); // opens on the dishes
+    await press('Add food').catch(() => press('Add to meal')); await toast('Choose at least one thing first');
+    await press('Breakfast'); await part('Big Denver omelette'); await sum('640 calories'); await press('Burgers'); await part('Legendary burger'); await sum('781 calories'); await part('BC chicken burger'); await sum('791 calories'); // one dish at a time
+    await open('Sides'); await part('Fries'); await part('Coleslaw (1 scoop)'); await open('Sauces and dips'); await part('Triple O sauce'); await sum('1,458 calories'); await sum('Protein 50.7, Carbs 113, Fat 89'); await t.noCuts('White Spot burger'); await shot('134-whitespot-burger');
+    await press('Sandwiches'); await sum('667 calories'); await page.locator('details[open]').getByText('White Spot club', { exact: true }).waitFor(); await press('Burgers'); await sum('1,458 calories'); // the burger comes back
+    await press('Spot Classics'); await part('Sirloin steak dinner'); await page.locator('details[open]').getByText('This number looks wrong').first().waitFor(); await open('Sides'); await part('Platter (fries & coleslaw)'); await sum('1,365 calories'); await press('Sandwiches'); await sum('1,111 calories');
+    await press('Pirate Pak'); await toast(/^Not offered with this, so taken off: .*Fries, Coleslaw/); await press('Just starters and sides'); await part('Clam chowder (bowl)');
+    await start('White Spot', 'Build Your White Spot'); await press('Burgers'); await part('BC chicken burger'); await open('Sides'); await part('Fries'); await press('Add to meal'); await h1('Create a Meal'); await has('White Spot BC chicken burger + Fries'); await has('1,125'); await has('Source: White Spot nutrition guide, April 2026');
+    await page.setViewportSize({ width: 320, height: 568 }); await start('White Spot', 'Build Your White Spot'); await noSideways(); await t.noCuts('White Spot small'); await shot('135-whitespot-small'); await page.setViewportSize({ width: 393, height: 727 });
+  });
+  // Added up by hand from page 1 and 2 of KFC Canada's sheet.
+  await check('KFC: things are counted, saved in a meal, and come back from a backup', async () => {
+    await page.setViewportSize({ width: 390, height: 844 }); await start('KFC', 'Build Your KFC'); assert.equal(await page.locator('.pick:visible').count(), 0); await press('Add to meal'); await toast('Choose at least one thing first');
+    await open('Original Recipe chicken'); await part('Original Recipe drumstick'); await sum('140 calories'); await press('More Original Recipe drumstick'); await sum('210 calories'); await press('More Original Recipe drumstick'); await sum('280 calories'); await sum('Protein 30');
+    await open('Fries and sides'); await part('Seasoned French fries (individual)'); await part('Gravy (individual)'); await sum('635 calories'); await sum('Protein 36, Carbs 56, Fat 30'); await noSideways(); await t.noCuts('KFC'); await shot('136-kfc');
+    for (let n = 0; n < 12; n++) { const more = page.getByRole('button', { name: 'More Seasoned French fries (individual)' }); if (await more.isDisabled()) break; await more.click(); } await sum('4,045 calories'); await part('Seasoned French fries (individual)'); await part('Seasoned French fries (individual)'); await sum('635 calories');
+    await has('The English ones are used'); await has('copy from kfcmenucanada.com'); await press('Add to meal'); await h1('Create a Meal'); await has('KFC 2 × Original Recipe drumstick + Seasoned French fries (individual) + Gravy (individual)');
+    await page.locator('[name=name]').fill('KFC night'); await press('Save meal'); await h1('Saved Meals'); await tab('Settings');
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const b = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); await toast('Backup exported');
+    const ours = b.meals.find((m) => m.name === 'KFC night'); ours.items = ours.items.slice(-1); const [{ build }] = ours.items; assert.equal(build.shop, 'kfc'); build.parts['Original Recipe chicken|Original Recipe drumstick'] = 5; b.meals = [{ ...ours, id: 'again', name: 'KFC again' }];
+    await t.imp(b); await toast('1 added'); await tab('Saved Meals'); await page.getByText('KFC again').first().click(); await page.locator('.items').waitFor(); await page.getByText('Change ingredients').click(); await sum('1,055 calories'); // 5 drumsticks: 700 + 355
+    await page.setViewportSize({ width: 320, height: 568 }); await start('KFC', 'Build Your KFC'); await noSideways(); await t.noCuts('KFC small'); await shot('137-kfc-small'); await page.setViewportSize({ width: 390, height: 844 });
+  });
+  await check('Pita Pit and barBURRITO are gone, but what was logged from them stays', async () => {
+    const now = Date.now(); const order = { name: 'Pita Pit XL pita: Gyro', portion: 'XL pita: White pita; Gyro', source: 'Pita Pit nutrition guide, August 20, 2026, added up from the ingredients you chose', calories: 1170, protein: 50, carbs: 90, fat: 60, build: { shop: 'pitapit', size: 'xl', parts: { 'Pita|White pita': 1, 'Protein|Gyro': 1 } } };
+    const today = await page.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
+    await tab('Settings'); await t.imp({ app: 'calorie-tracker', format: 9, entries: [{ id: 'pita', date: today, section: 1, ...order, price: null, createdAt: now, updatedAt: now }], meals: [{ id: 'pitameal', name: 'Old pita', items: [order], createdAt: now, updatedAt: now }] }); await toast('2 added');
+    await page.goto(url + '#restaurants'); await h1('Pick a Restaurant'); assert.doesNotMatch(await page.locator('main').innerText(), /Pita Pit|barBURRITO/i);
+    await tab('Today'); await page.locator('.list').getByText('Pita Pit XL pita: Gyro').click(); await has('Source: Pita Pit nutrition guide'); await page.getByText('Change ingredients').click(); await h1('Can’t change this one'); await has('still saved as it was'); await page.locator('.back').click();
+    await tab('Saved Meals'); await page.getByText('Old pita').first().click(); await has('1,170');
   });
 }
 
@@ -1059,6 +1083,7 @@ async function menus(t) {
     await find('tim hortons double double large', 'Double double coffee (large)'); await has('250');
     await find('blackberry quencher frozen small', 'Blackberry yuzu quencher (frozen, small)'); await has('330');
     await find('omelette bites bacon', 'Bacon & cheese omelette bites'); await portion('1 bite'); await has('105');
+    await find('legendary burger', 'Legendary burger'); await has('781'); await has('29 g'); await has('Source: White Spot nutrition guide, April 2026');
     await find('honey dip timbit', 'Honey dip Timbit'); await page.locator('[name=count]').fill('4'); await has('200'); await page.locator('form button[type=submit]').click(); await toast('Added'); await h1('Today'); await has('Tim Hortons Honey dip Timbit');
     await tab('Add Food'); await page.locator('[name=name]').fill('Tim Hortons'); await page.getByText('See the Tim Hortons menu').click(); await h1('Tim Hortons'); await page.locator('.back').click(); await h1('Add Food');
     await page.context().setOffline(false);
@@ -1215,7 +1240,7 @@ async function scanning(t) {
   await check('scanned foods are in backups, and Open Food Facts is credited', async () => {
     await tab('Settings'); assert.equal(await page.getByRole('link', { name: 'Open Food Facts' }).getAttribute('href'), 'https://world.openfoodfacts.org'); await has('Open Database License');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
-    assert.equal(data.format, 9); assert.equal(data.scanned.length, 5); assert.equal(data.entries.length, 7);
+    assert.equal(data.format, 10); assert.equal(data.scanned.length, 5); assert.equal(data.entries.length, 7);
     await page.evaluate(() => new Promise((r) => { const q = indexedDB.open('calorie-tracker'); q.onsuccess = () => { const tx = q.result.transaction('scanned', 'readwrite'); tx.objectStore('scanned').clear(); tx.oncomplete = () => { q.result.close(); r(); }; }; }));
     await t.imp({ ...data, scanned: [...data.scanned, { id: 'x', name: 'Bad' }] }); await toast('5 added, 0 updated, 1 unreadable'); await byNumber('0055000198592'); await h1('Corner store soup');
   });
@@ -1336,7 +1361,7 @@ async function targetScreens(t) {
     await page.getByText('Weight this morning').click(); await has('above the weight in your profile'); await page.getByRole('button', { name: /^Use 80/ }).click(); await toast('worked out again'); await tab('Today'); await top('of 2,440');
   });
   await check('backups carry the profile, days and weights, and bad ones are left out', async () => {
-    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 9); assert.equal(data.weights.length, 31); assert.equal(data.profile.offset, -200);
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 10); assert.equal(data.weights.length, 31); assert.equal(data.profile.offset, -200);
     const before = [await store('days'), await store('weights')];
     await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['days', 'weights', 'settings'], 'readwrite'); for (const s of ['days', 'weights', 'settings']) tx.objectStore(s).clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
     await page.reload(); await tab('Settings'); await imp({ ...data, days: [...data.days, { ...data.days[0], date: day(35), targets: { ...data.days[0].targets, carbs: -5 } }], weights: [...data.weights, { date: day(36), kg: 9 }] }); await toast('31 added, 0 updated, 2 unreadable');
@@ -1422,7 +1447,7 @@ async function planScreens(t) {
   await check('swaps a meal for a home-made one or a restaurant order', async () => {
     let list = await names(); await page.locator('.planned li').nth(2).getByText('Swap').click(); await h1('Swap a Meal'); assert.equal(await page.locator('.swaps li').count(), 5); await seen('94-swap'); const first = await page.locator('.swaps .name').first().innerText(); assert(!list.includes(first)); await press('Show me others'); await page.waitForFunction((n) => document.querySelector('.swaps .name').textContent !== n, first);
     const chosen = await page.locator('.swaps .name').first().innerText(); await page.locator('.swaps a').first().click(); await h1('Today’s Meals'); await toast('Swapped in'); assert.equal((await names())[2], chosen); assert(Math.abs(await total() - 2630) < 210); list = await names();
-    await page.locator('.planned li').nth(3).getByText('Swap').click(); await press('From a restaurant'); await page.locator('.swaps li').nth(2).waitFor(); await page.waitForFunction(() => /Subway|Chipotle|barBURRITO|Pita Pit|Domino|Tim|JJ/.test(document.querySelector('.swaps').textContent)); await seen('95-swap-out'); await page.locator('.swaps a').first().click(); await h1('Today’s Meals'); await toast('Swapped in');
+    await page.locator('.planned li').nth(3).getByText('Swap').click(); await press('From a restaurant'); await page.locator('.swaps li').nth(2).waitFor(); await page.waitForFunction(() => /Subway|Chipotle|KFC|White Spot|Domino|Tim|JJ/.test(document.querySelector('.swaps').textContent)); await seen('95-swap-out'); await page.locator('.swaps a').first().click(); await h1('Today’s Meals'); await toast('Swapped in');
     assert.deepEqual((await names()).slice(0, 3), list.slice(0, 3)); assert(Math.abs(await total() - 2630) < 260); const [plan] = await store('plans'); assert.equal(plan.meals[3].type, 'takeaway'); assert(plan.meals[3].items[0].source && plan.meals[3].items[0].calories > 0);
   });
   await check('says when the day changed, and refits the portions', async () => {
@@ -1453,7 +1478,7 @@ async function planScreens(t) {
     await page.locator('[name=protein]').fill(''); await press('Save'); await has('Enter the number on the label'); await page.locator('[name=protein]').fill('25'); await press('Save'); await toast('Protein powder saved'); await page.locator('.filter').click(); await page.waitForTimeout(100); const p = (await store('settings')).find((s) => s.key === 'powder').value; assert.equal(p.protein, 25); assert.equal(p.use, false);
   });
   await check('plans and powder are in backups, and bad plans are left out', async () => {
-    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 9); assert.equal(data.plans.length, 1); assert.equal(data.powder.protein, 25); const before = await store('plans');
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 10); assert.equal(data.plans.length, 1); assert.equal(data.powder.protein, 25); const before = await store('plans');
     await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['plans', 'settings'], 'readwrite'); tx.objectStore('plans').clear(); tx.objectStore('settings').delete('powder'); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
     await imp({ ...data, plans: [...data.plans, { date: day(-3), meals: [{ key: 'x' }] }] }); await toast('1 unreadable'); assert.deepEqual(await store('plans'), before); assert.equal((await store('settings')).find((s) => s.key === 'powder').value.use, false);
   });
@@ -1504,7 +1529,7 @@ async function sections(t) {
     await tab('History'); await page.getByText('Yesterday', { exact: true }).click(); await h1('Yesterday'); assert.deepEqual((await names())['Meal 1'], ['Yesterday’s soup']); await page.getByRole('link', { name: 'Add food to Meal 2' }).click(); await h1('Add Food'); await t.byHand(); await page.locator('main [name=name]').fill('Toast'); await page.locator('main [name=calories]').fill('90'); await page.locator('main [type=submit]').click(); await h1('Yesterday'); await page.locator('[data-section="2"]').getByText('Toast').waitFor();
   });
   await check('sections are in backups, and wrong ones are left out', async () => {
-    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 9); assert.equal(data.entries.find((e) => e.name === 'Nuts').section, 4);
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 10); assert.equal(data.entries.find((e) => e.name === 'Nuts').section, 4);
     await t.imp({ ...data, entries: [{ ...data.entries.find((e) => e.name === 'Nuts'), id: 'n1' }, { ...data.entries.find((e) => e.name === 'Nuts'), id: 'n2', section: 13 }] }); await toast('2 added'); const list = await stored(); assert.equal(list.find((e) => e.id === 'n1').section, 4); assert(!('section' in list.find((e) => e.id === 'n2')));
   });
   await check('each meal adds up its calories and macros', async () => {
@@ -1570,6 +1595,19 @@ async function otherDays(t) {
   });
   await check('a swipe across a food does not open it', async () => {
     await page.evaluate(() => scrollTo(0, 0)); const b = await page.locator('.daypart a .name').first().boundingBox(); await swipe(b.x + 20, b.x + 200, b.y + 8); await h1('Yesterday'); await tab('Today'); await h1('Today');
+  });
+  await check('sliding a food left uncovers a bin, and only tapping the bin deletes it', async () => {
+    const row = page.locator('.daypart li', { hasText: 'Oats' }); const bin = page.getByRole('button', { name: 'Delete Oats' }); const name = row.locator('.name');
+    await settled(); await page.evaluate(() => scrollTo(0, 0)); const b = await name.boundingBox(); const y = b.y + 10;
+    const gone = async () => { await bin.waitFor({ state: 'detached' }); assert.equal(await name.evaluate((el) => el.getBoundingClientRect().x), b.x); };
+    const open = async (to = 180) => { await swipe(300, to, y); await bin.waitFor(); await settled(); const r = await bin.boundingBox(); assert(r.width >= 44 && r.height >= 44 && r.x + r.width <= 393, JSON.stringify(r)); };
+    await swipe(300, 280, y); await gone(); await h1('Today'); // too short
+    await open(); await h1('Today'); await seen('130-bin'); const [n, d] = [await name.boundingBox(), await bin.boundingBox()]; assert(n.x >= 16 && n.x + n.width <= d.x, 'the name stays in view'); await swipe(150, 260, y); await gone(); await h1('Today'); // slid back, not the day before
+    await open(30); assert.equal(await row.count(), 1); // even all the way across only offers
+    await page.touchscreen.tap(60, y); await gone(); await h1('Today'); await open(); await page.touchscreen.tap(200, 60); await gone(); await h1('Today'); // other taps only close it
+    await page.touchscreen.tap(b.x + 10, y); await h1('Edit Food'); await page.locator('.back').click(); await h1('Today'); // and then a tap opens the food again
+    await open(); await page.emulateMedia({ colorScheme: 'dark' }); await shot('131-bin-dark'); await page.emulateMedia({ colorScheme: 'light' });
+    await bin.tap(); await toast('Deleted Oats'); await row.waitFor({ state: 'detached' }); await page.getByRole('button', { name: 'Undo' }).click(); await row.waitFor(); await h1('Today'); await gone();
   });
   await check('the top of every day is as tall, with or without a back arrow', async () => {
     const tall = () => page.locator('.head').evaluate((el) => el.getBoundingClientRect().height); await settled(); const today = await tall(); await before(); await h1('Yesterday'); assert.equal(await tall(), today); await tab('Today'); await h1('Today');

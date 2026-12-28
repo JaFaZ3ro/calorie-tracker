@@ -450,6 +450,13 @@ input.slider {
 .more .detail { font-size: .8125rem; color: var(--faint); }
 .more .x { font-size: .875rem; }
 .more .pick { flex-wrap: wrap; margin-top: .375rem; }
+/* A food slid left, with the bin it uncovers. The dots and Details make way, so the name always stays in view. */
+.slid { position: relative; clip-path: inset(0 0 0 -2rem); }
+.slid > :not(.bin, .grip) { translate: calc(var(--slid, 0px) * .42) 0; }
+.slid > :is(.grip, .peek) { opacity: calc(1 - var(--away, 0)); pointer-events: none; }
+.bin { position: absolute; inset: 0 0 0 auto; width: 76px; display: grid; place-items: center; padding: 0; border: 0; color: var(--page); background: var(--bad); translate: calc(76px + var(--slid, 0px)) 0; cursor: pointer; }
+.bin svg { width: 1.5rem; height: 1.5rem; }
+@media (prefers-reduced-motion: no-preference) { .slid:not(.held) > * { transition: translate .2s ease-out, opacity .2s ease-out; } }
 .moving .daypart[data-section] { outline: 1.5px dashed var(--line); }
 .moving .daypart.over { outline: 2px solid var(--link); }
 .lifted { opacity: .35; }

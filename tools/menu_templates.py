@@ -1,8 +1,7 @@
 """Menu items to start an order from, for build_restaurants.py. Only what the restaurants themselves say goes in each one:
   Domino's    the ingredient lists on pages 25 and 28 of its nutrition guide, with the finished numbers from data/menus.json
-  Pita Pit    pitapit.ca/menu/created-4-you, with the finished numbers from its nutrition guide where it has them
   Chipotle    chipotle.ca/high-protein-meals
-barBURRITO publishes no ingredient lists. Subway's items are in data/foods.json, made by build_foods.py.
+Subway's items are in data/foods.json, made by build_foods.py.
 
 A template: [name, kind, size it opens on, [ingredient key or [key, how much]], {size: [calories, protein, carbs, fat] for one slice or one order},
 [things in it that the restaurant gives no number for], {size: name of the same item in data/menus.json}]
@@ -98,39 +97,6 @@ def dominos(pdf, menus_json, shop, fail):
     said[0] = said[0][-3:] if said[0][-3].endswith('Penne Pasta') else fail('page 25: the first pasta changed')  # plain penne comes first, without allergens
     said[0][0] = 'Penne Pasta'
     for (_, food), items in zip(PASTAS, said): add(food, 'Pasta', items, {'pasta': food})
-    return out
-
-# ---- Pita Pit ----
-PITA_SAYS = {'Falafel': 'Falafel', 'Chicken': 'Chicken breast', 'Chicken Souvlaki': 'Chicken souvlaki', 'Bacon': 'Bacon', 'Onion': 'Onions', 'Hot Peppers': 'Hot peppers', 'Green Pepper': 'Green peppers', 'Romaine': 'Romaine lettuce', 'Tomato': 'Tomato',
-    'Cucumber': 'Cucumber', 'Pickles': 'Pickles', 'Mushrooms': 'Mushrooms', 'Spinach': 'Baby spinach', 'Feta': 'Feta cheese', 'Parmesan': 'Parmesan cheese', 'Crushed Croutons': 'Croutons', 'Roasted Garlic Aioli': 'Garlic aioli', 'Caesar Dressing': 'Caesar',
-    'Balsamic Dressing': 'Balsamic (gluten free)', 'Spicy Thai Sauce': 'Spicy Thai'}
-PITA_NO_NUMBER = {'Cajun Seasoning': 'Cajun seasoning', 'Garlic Plus': 'Garlic Plus seasoning'}
-# How the guide's tables start for the two recipes it also lists as finished items.
-PITA_GUIDE = {'Zesty Chicken & Bacon': r'C4U Zesty chicken ?/ ?bacon', 'Chicken Bruschetta': r'C4U Chicken Bruschetta'}
-
-def pitapit(page, pdf, shop, fail):
-    words, keys = words_on(page), keys_of(shop)
-    try: at, end = words.index('Signature Recipes') + 1, next(i for i, w in enumerate(words) if w.startswith('*Calorie count does not include pita'))
-    except (ValueError, StopIteration): fail('Pita Pit changed its Created 4 You page')
-    text = subprocess.run(['pdftotext', '-layout', pdf, '-'], capture_output=True, text=True, check=True).stdout
-    out, rows = [], words[at:end]
-    if len(rows) % 3 or not rows: fail(f'Pita Pit recipes changed: {rows}')
-    for name, cals, said in zip(rows[::3], rows[1::3], rows[2::3]):
-        if not re.fullmatch(r'\d+ Cals', cals): fail(f'Pita Pit recipes changed: {rows}')
-        said = [s.strip() for s in said.split(',')]
-        if set(said) - set(PITA_SAYS) - set(PITA_NO_NUMBER): fail(f'{name}: new ingredient in {said}')
-        numbers = {}
-        if name in PITA_GUIDE:
-            # The guide lists each one as a pita, then a salad, then a rice bowl. Bowls start as the salad; rice is added as an ingredient.
-            starts = [m.end() for m in re.finditer(PITA_GUIDE[name], text, re.I)]
-            if len(starts) != 3: fail(f'{name} is in the Pita Pit guide {len(starts)} times')
-            for i, sizes in enumerate((['Small', 'Regular', 'XL'], ['Small', 'Large'])):
-                for size, key in zip(sizes, (['small', 'large', 'xl'], ['smallbowl', 'largebowl'])[i]):
-                    m = re.search(r'\b' + size + r' +((?:[\d.]+ +){8}[\d.]+)', text[starts[i]:starts[i] + 1500]) or fail(f'{name}: no {size} row')
-                    cal, fat, _, _, _, carbs, _, _, protein = map(float, m[1].split())  # calories, fat, saturated, trans, cholesterol, carbs, fibre, sugar, protein
-                    if abs(cal - (protein * 4 + carbs * 4 + fat * 9)) > max(30, .15 * cal): fail(f'{name} {size}: {m[1]} does not add up')
-                    numbers[key] = [int(n) if n == int(n) else n for n in (cal, protein, carbs, fat)]
-        out.append([name, 'Signature recipe', 'large', ['Pita|White pita'] + [keys[PITA_SAYS[s]] for s in said if s in PITA_SAYS], numbers, [PITA_NO_NUMBER[s] for s in said if s in PITA_NO_NUMBER], {}])
     return out
 
 # ---- Chipotle ----

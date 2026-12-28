@@ -106,7 +106,7 @@ const WORDS = Object.fromEntries(Object.entries({
   meat: `meat meats chicken steak beef bacon ham turkey pork sausage pepperoni salami meatball barbacoa carnitas donair shawarma souvlaki gyro brisket
     rib ribs chorizo prosciutto wing lamb veal duck club blt bmt cuts meatzza extravaganzza rancher poutine gravy bolognese hamburger burger hot-dog wiener
     pastrami teriyaki-crunch pizza-sub loaded belt chili supreme-stack`,
-  fish: 'fish tuna salmon cod shrimp prawn crab lobster anchovy anchovies sardine trout halibut tilapia haddock squid scallop clam mussel oyster sushi seafood caesar',
+  fish: 'fish tuna salmon steelhead cod shrimp prawn crab lobster anchovy anchovies sardine trout halibut tilapia haddock squid scallop clam mussel oyster sushi seafood caesar',
   dairy: `cheese cheesy cheddar mozzarella parmesan feta provolone swiss halloumi milk butter yogurt cream creamy queso crema tzatziki ranch alfredo asiago jack
     whey ricotta latte cappuccino caesar custard croissant icing ice-cream donair-sauce pizza lasagna quesadilla kefir pesto meatball`,
   eggs: `egg mayo mayonnaise aioli omelette omelet frittata quiche caesar ranch custard ancho-chipotle bang-bang burrito-sauce jalapeno-eclipse special-sauce
@@ -183,7 +183,7 @@ export const scaled = (part, by) => Math.min(part.most, Math.max(part.step, Math
 
 /* ---------- Takeaway ---------- */
 
-export const PLACES = [['subway', 'Subway'], ['chipotle', 'Chipotle'], ['barburrito', 'barBURRITO'], ['pitapit', 'Pita Pit'], ['dominos', 'Domino’s'], ['jjbean', 'JJ Bean'], ['tims', 'Tim Hortons']];
+export const PLACES = [['subway', 'Subway'], ['chipotle', 'Chipotle'], ['dominos', 'Domino’s'], ['jjbean', 'JJ Bean'], ['tims', 'Tim Hortons'], ['whitespot', 'White Spot'], ['kfc', 'KFC']];
 const MAIN = ['lunch', 'dinner'];
 const TIMES = { morning: ['breakfast'], main: MAIN, small: ['snack'] }; // home-made meals only know these three
 const SUGARY = /cookie|brownie/i;
@@ -272,19 +272,13 @@ function* foodIdeas(f, idea, cost) {
   }
 }
 
-// What goes in a simple barBURRITO order. It publishes numbers for its ingredients, but no menu items.
-// No beans: its numbers for them look wrong.
-const SIMPLE = ['Beans, rice and cheese|Mexican rice', 'Beans, rice and cheese|Cheese', 'Toppings|Red salsa', 'Toppings|Corn', 'Toppings|Lettuce'];
-
 function* shopIdeas(shop, cost, simple) {
-  const recipes = shop.menu.length ? shop.menu
-    : shop.parts.filter((p) => p.group === 'Protein').map((p) => ({ name: p.name, parts: Object.fromEntries([p.key, ...SIMPLE].map((k) => [k, 1])), numbers: {}, also: [], plain: true }));
-  for (const item of recipes) {
+  for (const item of shop.menu) {
     const pizza = item.group === 'Pizza';
     for (const size of shop.sizes) {
       const [id, label, noun, , , all = 1] = size;
       const own = item.numbers[id];
-      if (item.plain ? !['small', 'regular', 'bowl'].includes(id) : shop.id !== 'pitapit' && id !== item.size && !own) continue;
+      if (id !== item.size && !own) continue;
       if (!own && (pizza || item.also.length)) continue; // something in it has no number
       const parts = { ...item.parts };
       for (const [group, one] of shop.groups) { // a burrito needs a tortilla, and only one
@@ -296,7 +290,7 @@ function* shopIdeas(shop, cost, simple) {
       for (const k of missing) delete parts[k];
       const texts = [item.name, ...Object.keys(item.parts), ...Object.keys(parts), ...item.also].map((k) => k.split('|').pop());
       for (let eaten = 1; eaten <= (pizza ? Math.min(4, all) : 1); eaten++) {
-        const orderOf = (p) => ({ shop: shop.id, size: id, parts: p, ...(all > 1 && { eaten }), ...(!item.plain && { menu: item.name }) });
+        const orderOf = (p) => ({ shop: shop.id, size: id, parts: p, ...(all > 1 && { eaten }), menu: item.name });
         const numbersOf = (p) => {
           if (Object.keys(p).some((k) => looksWrong(shop.byKey.get(k), id))) return null;
           const n = numbersIn(totalOfOrder(orderOf(p), shop));
@@ -307,13 +301,57 @@ function* shopIdeas(shop, cost, simple) {
         const order = orderOf(best.parts);
         const said = describeOrder(order, shop);
         yield { place: shop.id, times: pizza && eaten === 1 ? [...MAIN, 'snack'] : MAIN, key: `${shop.id}-${item.name}`, type: 'order', build: order, numbers: best.n, cost: best.cost, texts, source: said.source,
-          name: item.plain ? said.name.replace(/: (.*)$/, (_, meat) => ` with ${small(meat)}`) : `${shop.name} ${item.name}`,
-          says: item.plain ? [] : best.says.map((s) => s.says),
-          kind: item.plain ? said.portion : noun === 'pasta' ? 'Pasta' : `${label.replace(/^3 tacos$/, 'Three tacos')}${all > 1 ? `, ${eatenText(size, eaten)}` : ''}` };
+          name: `${shop.name} ${item.name}`,
+          says: best.says.map((s) => s.says),
+          kind: noun === 'pasta' ? 'Pasta' : `${label.replace(/^3 tacos$/, 'Three tacos')}${all > 1 ? `, ${eatenText(size, eaten)}` : ''}` };
       }
     }
   }
 }
+
+// White Spot: a dish as it comes, or with one thing beside it. It doesn't say what goes in a dish, so where the name leaves out
+// meat, eggs or nuts that may well be in there, the words here let Never suggest hide it.
+const BESIDE = { breakfast: ['Breakfast sides|Fruit', 'Breakfast sides|Scrambled eggs', 'Breakfast sides|Back bacon (3 slices)'],
+  salad: ['Chicken, fish and prawns|Chargrilled chicken', 'Chicken, fish and prawns|Baked steelhead', 'Chicken, fish and prawns|Garlic prawns'],
+  other: ['Sides|Fries', 'Sides|Coleslaw (1 scoop)', 'Sides|Half Caesar salad', 'Sides|Half Spot salad', 'Sides|Mashed potatoes'] };
+const INSIDE = [[/legendary|double double|bigger/i, 'beef'], [/benedict|benny|hash|hearty|sunny/i, 'egg'], [/classic benedict|denver|sunny/i, 'ham'], [/cheesesteak/i, 'beef cheese'], [/thai|panang|curry/i, 'peanut'], [/burger/i, 'mayo']];
+function* dishIdeas(shop, cost, simple) {
+  for (const [size] of shop.sizes) {
+    if (size === 'pirate') continue; // for children
+    for (const dish of shop.parts.filter((p) => p.group === shop.main && p.sizes[size])) {
+      for (const beside of [null, ...(simple ? [] : BESIDE[size] ?? (size === 'pasta' ? BESIDE.salad : /with fries/.test(dish.name) ? [] : BESIDE.other))]) {
+        const parts = [dish.key, ...(beside ? [beside] : [])];
+        if (parts.some((k) => looksWrong(shop.byKey.get(k), size))) continue;
+        const build = { shop: shop.id, size, parts: Object.fromEntries(parts.map((k) => [k, 1])) };
+        const numbers = numbersIn(totalOfOrder(build, shop));
+        const extra = beside && shop.byKey.get(beside).name;
+        yield { place: shop.id, times: size === 'breakfast' ? ['breakfast'] : MAIN, key: `${shop.id}-${dish.name}`, type: 'order', build, numbers, cost: cost(numbers) + (beside ? 0.05 : 0), secret: true,
+          texts: [dish.name, ...(extra ? [extra] : []), ...INSIDE.filter(([is]) => is.test(dish.name)).map(([, words]) => words)], source: describeOrder(build, shop).source,
+          name: `${shop.name} ${dish.name}`, says: extra ? [small(extra)] : [], kind: shop.sizes.find(([k]) => k === size)[1] };
+      }
+    }
+  }
+}
+
+// KFC: a sandwich, some chicken or a bowl, as it is or with one side. Everything there is chicken or comes with gravy, whatever its name says.
+const KFC_SIDES = ['Fries and sides|Seasoned French fries (individual)', 'Fries and sides|Original Recipe corn (individual)', 'Fries and sides|Mashed potatoes & gravy (individual)', 'Salads|Coleslaw (individual)'];
+const KFC_PIECES = [{ 'breast (keel)': 1 }, { drumstick: 2 }, { drumstick: 3 }, { drumstick: 1, thigh: 1 }, { 'breast (keel)': 1, drumstick: 1 }];
+function* kfcIdeas(shop, cost, simple) {
+  const mains = shop.parts.filter((p) => p.group === 'Sandwiches and wraps' || /^(Hot Wings \((5|10) wings|Popcorn Chicken \(small|Popcorn Chicken poutine|Snack sized poutine|Famous Bowl)/.test(p.name)).map((p) => ({ [p.key]: 1 }));
+  for (const kind of ['Original Recipe', 'Hot & Spicy', 'Extra Crispy']) for (const pieces of KFC_PIECES) mains.push(Object.fromEntries(Object.entries(pieces).map(([name, n]) => [`${kind} chicken|${kind} ${name}`, n])));
+  for (const main of mains) {
+    for (const beside of [null, ...(simple || /poutine|Bowl/.test(Object.keys(main)[0]) ? [] : KFC_SIDES)]) {
+      const build = { shop: shop.id, size: 'order', parts: { ...main, ...(beside && { [beside]: 1 }) } };
+      if (Object.keys(build.parts).some((k) => looksWrong(shop.byKey.get(k), 'order'))) continue;
+      const numbers = numbersIn(totalOfOrder(build, shop));
+      const said = describeOrder({ ...build, parts: main }, shop);
+      yield { place: shop.id, times: MAIN, key: `${shop.id}-${said.name}`, type: 'order', build, numbers, cost: cost(numbers) + (beside ? 0.05 : 0), secret: true,
+        texts: ['chicken', ...Object.keys(build.parts).map((k) => k.split('|').pop())], source: describeOrder(build, shop).source, name: said.name, says: beside ? [small(shop.byKey.get(beside).name)] : [], kind: 'KFC order' };
+    }
+  }
+}
+
+const ideasFrom = (shop) => (shop.counts ? kfcIdeas : shop.dishes ? dishIdeas : shopIdeas);
 
 /* ---------- Saved Meals ---------- */
 
@@ -327,6 +365,7 @@ export const placeOf = (item) => (item.build ? item.build.shop ?? 'subway' : PLA
 // Gives every idea that matches, best first, in threes that differ from each other.
 export async function findIdeas({ wish, targets, eaten, names = [], saved = [], never = [], closed = [], now = 'dinner', aim = null }) {
   // aim: exactly what one meal of a plan should be, in place of the calories the owner chose. Then wish.meal says which meal it is.
+  closed = closed.filter((id) => PLACES.some(([k]) => k === id)); // one that is gone from the app can't be switched back on
   const { left, share } = aim ? { left: aim, share: aim } : aimFor(wish.calories, wish.focus ?? 'day', targets, eaten);
   const meal = aim ? wish.meal : wish.calories <= 350 ? 'snack' : now === 'snack' ? 'dinner' : now;
   const cost = (n) => distance(n, share);
@@ -362,10 +401,10 @@ export async function findIdeas({ wish, targets, eaten, names = [], saved = [], 
   if (wish.kind !== 'home' && !wish.whole) {
     const offer = (ideas) => { for (const idea of ideas) { const extra = suits(idea.times); if (extra !== null) put({ ...idea, cost: idea.cost + extra }); } };
     if (!closed.includes('subway')) offer(subwayIdeas(list, cost));
-    for (const shop of shops) if (!closed.includes(shop.id)) offer(shopIdeas(shop, cost));
+    for (const shop of shops) if (!closed.includes(shop.id)) offer(ideasFrom(shop)(shop, cost));
     for (const f of list.all) {
       const place = f.place && PLACES.find(([, name]) => name === f.place)?.[0];
-      if (!place || closed.includes(place) || f.odd || f.limited || ['Pizza', 'Pasta'].includes(f.group)) continue;
+      if (!place || shops.some((s) => s.dishes && s.id === place) || closed.includes(place) || f.odd || f.limited || ['Pizza', 'Pasta'].includes(f.group)) continue;
       offer(foodIdeas(f, { place, times: timesOf(place, f.group, f.name), name: `${f.place} ${f.name}`, texts: [f.name, f.group], secret: true, source: f.source }, cost));
     }
   }
@@ -402,8 +441,8 @@ export async function countHidden(word, saved) {
   const none = () => 0;
   const [list, shops, home] = await Promise.all([loadFoods(), loadShops(), loadHomeMeals()]);
   for (const m of home) all.set(m.id, { texts: [m.name, ...m.foods.map((p) => p.name)], groups: [...new Set(m.foods.flatMap((p) => p.contains))] });
-  for (const i of [...subwayIdeas(list, none, true), ...shops.flatMap((s) => [...shopIdeas(s, none, true)])]) all.set(i.key, i);
-  for (const f of list.all) if (f.place && !['Pizza', 'Pasta'].includes(f.group)) all.set(f.id, { texts: [f.name, f.group], secret: true });
+  for (const i of [...subwayIdeas(list, none, true), ...shops.flatMap((s) => [...ideasFrom(s)(s, none, true)])]) all.set(i.key, i);
+  for (const f of list.all) if (f.place && !shops.some((s) => s.dishes && s.name === f.place) && !['Pizza', 'Pasta'].includes(f.group)) all.set(f.id, { texts: [f.name, f.group], secret: true });
   for (const m of saved) all.set(m.id, { texts: [m.name, ...m.items.flatMap(textsOf)] });
   return [...all.values()].filter((i) => isHidden(i, [word])).length;
 }
