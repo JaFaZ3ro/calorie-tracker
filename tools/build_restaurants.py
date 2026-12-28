@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turns the restaurants' own nutrition files into data/restaurants.json. Run only when a restaurant publishes new numbers.
 
-  python3 -I tools/build_restaurants.py CHIPOTLE_PDF BARBURRITO_HTML BARBURRITO_JS PITAPIT_PDF DAY_READ DOMINOS_PDF data/menus.json CHIPOTLE_MEALS_HTML PITAPIT_MEALS_HTML data/restaurants.json
+  python3 -I tools/build_restaurants.py CHIPOTLE_PDF BARBURRITO_HTML BARBURRITO_JS PITAPIT_PDF DAY_READ DOMINOS_PDF data/menus.json CHIPOTLE_MEALS_HTML PITAPIT_MEALS_HTML WHITESPOT_PDF data/restaurants.json
 
 Numbers are copied exactly as published. Anything unexpected stops the script; nothing is guessed. Needs pdftotext (poppler).
 Where they come from:
@@ -9,6 +9,7 @@ Where they come from:
   barBURRITO  barburrito.ca/nutrition-information and its js/nutrition-calculator.js (how much goes in each size)
   Pita Pit    the Nutritionals & Allergen Guide linked from pitapit.ca/nutrition
   Domino's    the guide build_menus.py uses; read by dominos_guide.py
+  White Spot  the guide build_menus.py uses; read by whitespot_guide.py
   Menu items to start from: see menu_templates.py. Run build_menus.py first if the Domino's guide is new.
 Subway is not here: it is in data/foods.json, made by build_foods.py.
 """
@@ -17,9 +18,9 @@ from html.parser import HTMLParser
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dominos_guide import build_your_own
-import menu_templates
+import menu_templates, whitespot_guide
 
-chipotle_pdf, bar_html, bar_js, pita_pdf, day_read, dominos_pdf, menus_json, chipotle_meals, pita_meals, out = sys.argv[1:11]
+chipotle_pdf, bar_html, bar_js, pita_pdf, day_read, dominos_pdf, menus_json, chipotle_meals, pita_meals, whitespot_pdf, out = sys.argv[1:12]
 fail = lambda msg: sys.exit('STOPPED: ' + msg)
 num = lambda s: int(float(s)) if float(s).is_integer() else float(s)
 layout = lambda pdf: subprocess.run(['pdftotext', '-layout', pdf, '-'], capture_output=True, text=True, check=True).stdout
@@ -268,7 +269,7 @@ guide = re.sub(r'\s+', ' ', layout(pita_pdf))
 if not all(re.search(size + ' ' + row + ' ', guide) for size, row in (('Small', '660 50 8'), ('Large', '1320 100 16'))): fail('Pita Pit changed its Chicken Bruschetta rice bowl; see if the note about it still holds')
 pitapit['notes'].append('Chicken Bruschetta as a rice bowl: Pita Pit’s guide prints 660 calories for a small and 1,320 for a large. That is more than its salad and its rice together (510 and 1,030), which is what the app adds up.')
 barburrito['notes'].append('barBURRITO doesn’t publish what goes in its menu items, so there are none to start from. If you have a usual order, build it once and tap Save as a meal.')
-data = [chipotle, barburrito, pitapit, dominos]
+data = [chipotle, barburrito, pitapit, dominos, whitespot_guide.builder(whitespot_pdf, fail, part)]
 for r in data:
     keys = [p[1] + '|' + p[0] for p in r['parts']]
     if len(set(keys)) != len(keys): fail(f"{r['name']} has two ingredients with the same name")

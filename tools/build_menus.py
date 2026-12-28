@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turns restaurants' own nutrition files for finished menu items into data/menus.json. Run only when a restaurant publishes new numbers.
 
-  python3 -I tools/build_menus.py DOMINOS_PDF JJBEAN_PDF TIMS_PDF data/menus.json
+  python3 -I tools/build_menus.py DOMINOS_PDF JJBEAN_PDF TIMS_PDF WHITESPOT_PDF data/menus.json
 
 Numbers are copied exactly as published. Anything unexpected stops the script; nothing is guessed. Needs pdftotext (poppler).
 Where they come from:
@@ -11,14 +11,16 @@ Where they come from:
               (jjbeancoffee.com has a robot check, so ask the owner for the link to a newer one)
   Tim Hortons cdn.sanity.io/files/czqk28jt/prod_th_ca/72e5e0222512573970b87e5e82deeafcbbd3085a.pdf
               ("Nutrition Information" on www.timhortons.ca/nutrition-and-allergens; read by tims_guide.py)
+  White Spot  craft-assets.whitespot.ca/documents/WS-Nutrition-Guide-Mar-2026-v3.pdf  (read by whitespot_guide.py)
 """
 import html, json, os, re, statistics, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dominos_guide import open_guide
 from tims_guide import read_guide
+import whitespot_guide
 
-dominos_pdf, jjbean_pdf, tims_pdf, out = sys.argv[1:5]
+dominos_pdf, jjbean_pdf, tims_pdf, whitespot_pdf, out = sys.argv[1:6]
 fail = lambda msg: sys.exit('STOPPED: ' + msg)
 num = lambda s: int(float(s)) if float(s).is_integer() else float(s)
 run, read = open_guide(dominos_pdf, fail)
@@ -191,10 +193,15 @@ jjbean, FOODS, seen = FOODS, [], {}
 
 # ---- Tim Hortons: it publishes no weights ----
 for name, group, portions, per, values in read_guide(tims_pdf, fail): add(name, group, portions, per, values)
-tims = FOODS
+tims, FOODS, seen = FOODS, [], {}
+
+# ---- White Spot ----
+for name, group, portions, per, values in whitespot_guide.finished(whitespot_pdf, fail): add(name, group, portions, per, values)
+whitespot = FOODS
 
 menus = [{'id': 'dominos', 'name': 'Domino’s', 'source': 'Domino’s Canada nutrition guide, August 2026', 'foods': dominos},
          {'id': 'jjbean', 'name': 'JJ Bean', 'source': 'JJ Bean nutrition sheet, October 13, 2026', 'foods': jjbean},
-         {'id': 'tims', 'name': 'Tim Hortons', 'source': 'Tim Hortons Canada nutrition guide, July 2026', 'foods': tims}]
+         {'id': 'tims', 'name': 'Tim Hortons', 'source': 'Tim Hortons Canada nutrition guide, July 2026', 'foods': tims},
+         {'id': 'whitespot', 'name': 'White Spot', 'source': whitespot_guide.SOURCE, 'foods': whitespot}]
 with open(out, 'w', encoding='utf-8') as f: json.dump(menus, f, ensure_ascii=False, separators=(',', ':'))
 for m in menus: print(f"{m['name']}: {len(m['foods'])} items. Numbers that look wrong: " + (', '.join(f[0] for f in m['foods'] if f[10]) or 'none'))

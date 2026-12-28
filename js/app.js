@@ -1423,13 +1423,13 @@ function groupBox(opened, group, label, chosen, rows) {
 }
 
 // The buttons and the running total, and saving to a day, to a meal, or over the old order.
-function orderForm({ start, where, itemAt, editing, old, made: one, anything, idea: suggested }, choices, groups, sum) {
+function orderForm({ start, where, itemAt, editing, old, made: one, anything, nothing = 'Choose at least one thing to put on it.', idea: suggested }, choices, groups, sum) {
   const times = suggested ? 1 : old?.times ?? 1; // two of the same order: the ingredients are for one
   const made = () => withAmount(one(), times);
   const save = guard(async (event) => {
     event.preventDefault();
     clearErrors(form);
-    if (!anything()) return toast('Choose at least one thing to put on it.');
+    if (!anything()) return toast(nothing);
     if (start === 'item' || where === 'meal') {
       draft ??= newDraft();
       if (start === 'item') draft.items[itemAt] = mealItem(made());
@@ -1454,7 +1454,7 @@ function orderForm({ start, where, itemAt, editing, old, made: one, anything, id
     choices, groups,
     suggested && keepIdea(() => { const item = made(); return { name: item.name, kind: 'takeaway', items: anything() ? [mealItem(item)] : [] }; }),
     !forMeal && !old && !suggested && h('button', { class: 'btn', type: 'button', onclick: () => {
-      if (!anything()) return toast('Choose at least one thing to put on it.');
+      if (!anything()) return toast(nothing);
       const item = made();
       startMeal({ name: item.name, items: [mealItem(item)] });
     } }, 'Save as a meal'),
@@ -1619,13 +1619,16 @@ async function shopScreen(id, from) {
       else if (!part.sizes[size] || !optional(key)) setAside[key] = n;
     }
     fillIn();
-    const lost = Object.keys(setAside).map((k) => shop.byKey.get(k)).filter((p) => !must(p.group) && partsOf(p.group).length && !(pickOne.get(p.group) && sizeNow()[5] === 1) && !(pickOne.get(p.group) && chosenIn(p.group).length)
+    if (shop.dishes) openDish();
+    const lost = Object.keys(setAside).map((k) => shop.byKey.get(k)).filter((p) => !(shop.dishes && p.group === shop.main) && !must(p.group) && (shop.dishes || partsOf(p.group).length) && !(pickOne.get(p.group) && sizeNow()[5] === 1) && !(pickOne.get(p.group) && chosenIn(p.group).length)
       && !(start?.numbers[size] && start.parts[p.key])).map((p) => p.name); // still counted in the restaurant's own number
-    if (lost.length) toast(`${shop.name} gives no numbers for this size of: ${lost.join(', ')}. Taken off.`);
+    if (lost.length) toast(shop.dishes ? `Not offered with this, so taken off: ${lost.join(', ')}.` : `${shop.name} gives no numbers for this size of: ${lost.join(', ')}. Taken off.`);
     change();
   }
 
   const opened = new Set();
+  const openDish = () => { opened.clear(); if (!chosenIn(shop.main).length) opened.add(partsOf(shop.main).length ? shop.main : partsOf(shop.groups[1][0])[0].group); }; // straight to the dishes
+  if (shop.dishes) openDish();
   const sizes = h('div', { class: 'pick', role: 'group', 'aria-label': 'What you’re having' });
   const groups = h('div', { class: 'groups' });
   const amount = h('div', { class: 'slices' });
@@ -1681,6 +1684,7 @@ async function shopScreen(id, from) {
   const form = orderForm({
     ...from,
     made: () => ({ ...describeOrder(order, shop), build: structuredClone({ ...order, ...(start && { aside: setAside }) }) }),
+    ...(shop.dishes && { nothing: 'Choose at least one thing first.' }),
     anything: () => Object.keys(order.parts).some((k) => !must(shop.byKey.get(k).group)),
   }, shop.sizes[0][3] ? h('div', {}, sizes, amount) : sizes, h('div', {}, groups, rough), sum);
   show();
@@ -1689,8 +1693,8 @@ async function shopScreen(id, from) {
     suggestedNote(from.idea),
     form,
     h('div', { class: 'note published' },
-      !start && h('p', {}, `This adds up ${owner(shop.name)} published number for each ingredient.`),
-      shop.parts.some((p) => Object.keys(p.sizes).some((k) => looksWrong(p, k))) && h('p', {}, `“This number looks wrong” means ${owner(shop.name)} own numbers for that ingredient don’t add up. They are shown exactly as published, so treat them with care.`),
+      !start && h('p', {}, `This adds up ${owner(shop.name)} published number for each ${shop.dishes ? 'thing you choose' : 'ingredient'}.`),
+      shop.parts.some((p) => Object.keys(p.sizes).some((k) => looksWrong(p, k))) && h('p', {}, `“This number looks wrong” means ${owner(shop.name)} own numbers for that ${shop.dishes ? 'item' : 'ingredient'} don’t add up. They are shown exactly as published, so treat them with care.`),
       ...shop.notes.map((note) => h('p', {}, note)),
       h('p', {}, `Source: ${shop.source}`)),
   ];

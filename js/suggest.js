@@ -106,7 +106,7 @@ const WORDS = Object.fromEntries(Object.entries({
   meat: `meat meats chicken steak beef bacon ham turkey pork sausage pepperoni salami meatball barbacoa carnitas donair shawarma souvlaki gyro brisket
     rib ribs chorizo prosciutto wing lamb veal duck club blt bmt cuts meatzza extravaganzza rancher poutine gravy bolognese hamburger burger hot-dog wiener
     pastrami teriyaki-crunch pizza-sub loaded belt chili supreme-stack`,
-  fish: 'fish tuna salmon cod shrimp prawn crab lobster anchovy anchovies sardine trout halibut tilapia haddock squid scallop clam mussel oyster sushi seafood caesar',
+  fish: 'fish tuna salmon steelhead cod shrimp prawn crab lobster anchovy anchovies sardine trout halibut tilapia haddock squid scallop clam mussel oyster sushi seafood caesar',
   dairy: `cheese cheesy cheddar mozzarella parmesan feta provolone swiss halloumi milk butter yogurt cream creamy queso crema tzatziki ranch alfredo asiago jack
     whey ricotta latte cappuccino caesar custard croissant icing ice-cream donair-sauce pizza lasagna quesadilla kefir pesto meatball`,
   eggs: `egg mayo mayonnaise aioli omelette omelet frittata quiche caesar ranch custard ancho-chipotle bang-bang burrito-sauce jalapeno-eclipse special-sauce
@@ -183,7 +183,7 @@ export const scaled = (part, by) => Math.min(part.most, Math.max(part.step, Math
 
 /* ---------- Takeaway ---------- */
 
-export const PLACES = [['subway', 'Subway'], ['chipotle', 'Chipotle'], ['barburrito', 'barBURRITO'], ['pitapit', 'Pita Pit'], ['dominos', 'Domino’s'], ['jjbean', 'JJ Bean'], ['tims', 'Tim Hortons']];
+export const PLACES = [['subway', 'Subway'], ['chipotle', 'Chipotle'], ['barburrito', 'barBURRITO'], ['pitapit', 'Pita Pit'], ['dominos', 'Domino’s'], ['jjbean', 'JJ Bean'], ['tims', 'Tim Hortons'], ['whitespot', 'White Spot']];
 const MAIN = ['lunch', 'dinner'];
 const TIMES = { morning: ['breakfast'], main: MAIN, small: ['snack'] }; // home-made meals only know these three
 const SUGARY = /cookie|brownie/i;
@@ -315,6 +315,30 @@ function* shopIdeas(shop, cost, simple) {
   }
 }
 
+// White Spot: a dish as it comes, or with one thing beside it. It doesn't say what goes in a dish, so where the name leaves out
+// meat, eggs or nuts that may well be in there, the words here let Never suggest hide it.
+const BESIDE = { breakfast: ['Breakfast sides|Fruit', 'Breakfast sides|Scrambled eggs', 'Breakfast sides|Back bacon (3 slices)'],
+  salad: ['Chicken, fish and prawns|Chargrilled chicken', 'Chicken, fish and prawns|Baked steelhead', 'Chicken, fish and prawns|Garlic prawns'],
+  other: ['Sides|Fries', 'Sides|Coleslaw (1 scoop)', 'Sides|Half Caesar salad', 'Sides|Half Spot salad', 'Sides|Mashed potatoes'] };
+const INSIDE = [[/legendary|double double|bigger/i, 'beef'], [/benedict|benny|hash|hearty|sunny/i, 'egg'], [/classic benedict|denver|sunny/i, 'ham'], [/cheesesteak/i, 'beef cheese'], [/thai|panang|curry/i, 'peanut'], [/burger/i, 'mayo']];
+function* dishIdeas(shop, cost, simple) {
+  for (const [size] of shop.sizes) {
+    if (size === 'pirate') continue; // for children
+    for (const dish of shop.parts.filter((p) => p.group === shop.main && p.sizes[size])) {
+      for (const beside of [null, ...(simple ? [] : BESIDE[size] ?? (size === 'pasta' ? BESIDE.salad : /with fries/.test(dish.name) ? [] : BESIDE.other))]) {
+        const parts = [dish.key, ...(beside ? [beside] : [])];
+        if (parts.some((k) => looksWrong(shop.byKey.get(k), size))) continue;
+        const build = { shop: shop.id, size, parts: Object.fromEntries(parts.map((k) => [k, 1])) };
+        const numbers = numbersIn(totalOfOrder(build, shop));
+        const extra = beside && shop.byKey.get(beside).name;
+        yield { place: shop.id, times: size === 'breakfast' ? ['breakfast'] : MAIN, key: `${shop.id}-${dish.name}`, type: 'order', build, numbers, cost: cost(numbers) + (beside ? 0.05 : 0), secret: true,
+          texts: [dish.name, ...(extra ? [extra] : []), ...INSIDE.filter(([is]) => is.test(dish.name)).map(([, words]) => words)], source: describeOrder(build, shop).source,
+          name: `${shop.name} ${dish.name}`, says: extra ? [small(extra)] : [], kind: shop.sizes.find(([k]) => k === size)[1] };
+      }
+    }
+  }
+}
+
 /* ---------- Saved Meals ---------- */
 
 // Restaurant ingredients are read from the order itself, so "no cheese" in its description doesn't count as cheese.
@@ -362,10 +386,10 @@ export async function findIdeas({ wish, targets, eaten, names = [], saved = [], 
   if (wish.kind !== 'home' && !wish.whole) {
     const offer = (ideas) => { for (const idea of ideas) { const extra = suits(idea.times); if (extra !== null) put({ ...idea, cost: idea.cost + extra }); } };
     if (!closed.includes('subway')) offer(subwayIdeas(list, cost));
-    for (const shop of shops) if (!closed.includes(shop.id)) offer(shopIdeas(shop, cost));
+    for (const shop of shops) if (!closed.includes(shop.id)) offer((shop.dishes ? dishIdeas : shopIdeas)(shop, cost));
     for (const f of list.all) {
       const place = f.place && PLACES.find(([, name]) => name === f.place)?.[0];
-      if (!place || closed.includes(place) || f.odd || f.limited || ['Pizza', 'Pasta'].includes(f.group)) continue;
+      if (!place || shops.some((s) => s.dishes && s.id === place) || closed.includes(place) || f.odd || f.limited || ['Pizza', 'Pasta'].includes(f.group)) continue;
       offer(foodIdeas(f, { place, times: timesOf(place, f.group, f.name), name: `${f.place} ${f.name}`, texts: [f.name, f.group], secret: true, source: f.source }, cost));
     }
   }
@@ -402,8 +426,8 @@ export async function countHidden(word, saved) {
   const none = () => 0;
   const [list, shops, home] = await Promise.all([loadFoods(), loadShops(), loadHomeMeals()]);
   for (const m of home) all.set(m.id, { texts: [m.name, ...m.foods.map((p) => p.name)], groups: [...new Set(m.foods.flatMap((p) => p.contains))] });
-  for (const i of [...subwayIdeas(list, none, true), ...shops.flatMap((s) => [...shopIdeas(s, none, true)])]) all.set(i.key, i);
-  for (const f of list.all) if (f.place && !['Pizza', 'Pasta'].includes(f.group)) all.set(f.id, { texts: [f.name, f.group], secret: true });
+  for (const i of [...subwayIdeas(list, none, true), ...shops.flatMap((s) => [...(s.dishes ? dishIdeas : shopIdeas)(s, none, true)])]) all.set(i.key, i);
+  for (const f of list.all) if (f.place && !shops.some((s) => s.dishes && s.name === f.place) && !['Pizza', 'Pasta'].includes(f.group)) all.set(f.id, { texts: [f.name, f.group], secret: true });
   for (const m of saved) all.set(m.id, { texts: [m.name, ...m.items.flatMap(textsOf)] });
   return [...all.values()].filter((i) => isHidden(i, [word])).length;
 }

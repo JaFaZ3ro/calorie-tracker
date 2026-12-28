@@ -278,11 +278,11 @@ export function describeOrder(order, shop) {
   const [, label, noun] = size;
   const chosen = shop.parts.filter((p) => order.parts[p.key]);
   const main = shop.main ?? 'Protein';
-  const mains = chosen.filter((p) => p.group === main).map((p) => p.name);
+  const mains = chosen.filter((p) => p.group === main || shop.dishes).map((p) => p.name); // White Spot: a dish and what goes with it
   return {
-    name: start ? `${shop.name} ${start.name} (${noun.replace(/ pizza$/, '')}${changed ? ', your way' : ''})`.replace(' (pasta)', '').replace('(pasta, ', '(') : `${shop.name} ${noun}: ${mains.slice(0, 4).join(' + ') || `no ${main.toLowerCase()}`}${mains.length > 4 ? ` + ${mains.length - 4} more` : ''}`,
-    portion: `${label}${order.eaten ? `, ${eatenText(size, order.eaten).replace(/^W/, 'w')}` : ''}: ${chosen.map((p) => (order.parts[p.key] === 1 ? p.name : `${howMuch(order.parts[p.key]).toLowerCase()} ${p.name}`)).join('; ')}`,
-    source: shop.source + (own ? (changed ? ', plus or minus your changes' : '') : ', added up from the ingredients you chose'),
+    name: start ? `${shop.name} ${start.name} (${noun.replace(/ pizza$/, '')}${changed ? ', your way' : ''})`.replace(' (pasta)', '').replace('(pasta, ', '(') : `${shop.name} ${shop.dishes ? '' : `${noun}: `}${mains.slice(0, 4).join(' + ') || `no ${main.toLowerCase()}`}${mains.length > 4 ? ` + ${mains.length - 4} more` : ''}`,
+    portion: `${shop.dishes ? '' : `${label}${order.eaten ? `, ${eatenText(size, order.eaten).replace(/^W/, 'w')}` : ''}: `}${chosen.map((p) => (order.parts[p.key] === 1 ? p.name : `${howMuch(order.parts[p.key]).toLowerCase()} ${p.name}`)).join('; ')}`,
+    source: shop.source + (own ? (changed ? ', plus or minus your changes' : '') : shop.dishes ? ', added up from what you chose' : ', added up from the ingredients you chose'),
     ...totalOfOrder(order, shop),
   };
 }
