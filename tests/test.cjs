@@ -304,7 +304,7 @@ async function calorieBar(t) {
     await has('2,000 calories a day'); await has('Not saved yet. Tap Save targets');
     await tab('Today'); assert.equal(await bar.count(), 0); await has('Your calorie bar is missing'); await t.noCuts('Missing bar'); await shot('9-no-bar');
     await page.getByText('Open Settings').click(); await h1('Settings'); await page.getByText('Save targets', { exact: true }).click(); await toast('Targets saved');
-    assert.equal(await page.getByText('Not saved yet').count(), 0);
+    await page.getByText('Not saved yet').waitFor({ state: 'detached' });
     await tab('Today'); await bar.waitFor(); await has('920 of 2,000 eaten'); assert.equal(await page.getByText('Your calorie bar is missing').count(), 0);
   });
   await check('a target of 0 leaves no stray 0 behind', async () => {
