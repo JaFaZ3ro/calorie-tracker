@@ -4,7 +4,7 @@ import {
   SIZES, PART_GROUPS, LEVELS, PIECES, countOf, howManyOf, SALAD_BASE, WRAP_BREAD, ITALIAN, sizeOfMenu, partsIn, recipeParts, totalOfBuild, howMuch, describeBuild,
   scannedFood, isShop, loadShops, helping, looksWrong, eatenText, startOf, usualParts, totalOfOrder, describeOrder, plain,
 } from './foods.js';
-import { readAmount, sayAmount, amountOn, withAmount, findLogged, loggedName, tidyCount } from './amounts.js';
+import { measuresOf, amountOn, withAmount, scaled, tidyCount, loggedName } from './amounts.js';
 import { PLACES, GROUPS, groupOf, mealAt, CALORIE_RANGE, startCalories, aimFor, findIdeas, countHidden, homeItems, amountText, loadHomeMeals } from './suggest.js';
 import { COUNTS, POWDER, powderItem, totalOf, shapeOf, shareOf, planDay, refit, othersFor, isAvoided } from './plan.js';
 import { PRESETS, GOALS, STEPS, PER_KG, LIMITS, ageOn, calculate, sessionBurn, finish, weekAverage, calibrate, isFarOff, averageWeek, WEEK_NEEDS } from './targets.js';
@@ -321,7 +321,7 @@ function foodRow(e, count) {
     if (wasDrag()) return;
     show(grip, () => [h('div', { class: 'detail' }, 'Move to'), h('div', { class: 'pick', role: 'group', 'aria-label': 'Move to' }, Array.from({ length: Math.min(MOST_MEALS, count + 1) }, (_, i) => i + 1).filter((id) => id !== sectionOf(e)).map((id) => h('button', { type: 'button', onclick: guard(() => moveTo(e.id, id), 'Not moved. Try again.') }, id > count ? 'New meal' : mealName(id))))]);
   } }, icon('M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01'));
-  const details = h('button', { class: 'x peek', type: 'button', 'aria-expanded': 'false', 'aria-label': `Details of ${e.name}`, onclick: () => show(details, () => [h('div', { class: 'detail' }, `${whole(e.calories)} calories`), ...detailLines(e), h('a', { class: 'x', href: `#edit/${e.id}` }, e.portion ? 'Change the amount' : 'Add the amount')]) }, 'Details');
+  const details = h('button', { class: 'x peek', type: 'button', 'aria-expanded': 'false', 'aria-label': `Details of ${e.name}`, onclick: () => show(details, () => [h('div', { class: 'detail' }, `${whole(e.calories)} calories`), ...detailLines(e), h('a', { class: 'x', href: `#edit/${e.id}` }, e.items ? 'Change what’s in it' : e.portion ? 'Change the amount' : 'Add the amount')]) }, 'Details');
   const li = h('li', { class: e.id === justAdded ? 'new' : null, 'data-id': e.id }, grip,
     h('a', { href: `#edit/${e.id}`, 'aria-label': `Edit ${e.name}` }, h('span', { class: 'name' }, e.name)), details, panel);
   const wasDrag = dragBy(grip, li, e.id);
@@ -985,81 +985,84 @@ function foodName(name) {
 const PAGE = 6;
 const look = { text: '', shown: PAGE, scroll: 0, keep: false }; // so going back returns to the same search
 
-// How much of a food was eaten, for a food that was logged before. Changing it changes the numbers in the form with it.
-// all is the food list, so a food from it can also switch portion. The rest is worked out from the numbers it was logged with.
-function amountBox(from, all) {
-  const known = all && findLogged(from, all);
-  const typedIn = !from.source && !from.items; // the owner's own food: what the amount is called can be typed too
-  let unit = known ? null : amountOn(from);
-  let base = from; // what the numbers are worked out from
-  let edited = false; // true once a number was typed over
-  let text = from.portion ?? '';
-  const count = h('input', { id: 'count', name: 'count', type: 'text', inputmode: 'decimal', autocomplete: 'off', value: known ? known.count : unit.count });
+// The controls for an amount: what it is measured in, if there is a choice, and how many of that. m comes from measuresOf().
+function amountPicker(m, changed, { quiet } = {}) {
+  const count = h('input', { id: 'count', name: 'count', type: 'text', inputmode: 'decimal', autocomplete: 'off', value: m.count });
   const label = h('label', { for: 'count' });
-  const select = known && h('select', { name: 'portion' }, known.portions.map((p, i) => h('option', { value: i, selected: i === known.at }, p.label)));
   const full = h('small', { 'aria-live': 'polite' });
-  const called = typedIn && h('input', { name: 'called', type: 'text', autocomplete: 'off', maxlength: 60, placeholder: 'Like 1 cup or 150 g', value: text });
-  const portion = () => known.portions[select.value];
-  const small = () => (known ? portion().grams && (portion().unit ?? 'g') : unit.unit);
+  let unit = m.units[m.at];
+  const select = m.units.length > 1 && h('select', { name: 'portion' }, m.units.map((u, i) => h('option', { value: i, selected: i === m.at }, u.label)));
   const read = () => { const n = readNumber(count.value); return n > 0 && n <= 10000 ? n : null; };
-  // The food in the amount chosen now, before anything is typed over.
-  const plainItem = (n) => (known ? { ...from, ...amountOf(known.food, portion(), n), portion: portionText(portion(), n) }
-    : n === unit.count ? from : withAmount(from, n));
-  const boxes = () => NUMBERS.map((k) => el.closest('form')?.elements[k]);
   const relabel = () => {
-    label.textContent = !small() ? 'How many' : small() === 'ml' ? 'How many ml' : 'How many grams';
+    label.textContent = unit.small === 'g' ? 'How many grams' : unit.small === 'ml' ? 'How many ml' : `How many ${unit.word ?? 'portions'}`;
     const n = read();
-    full.textContent = !n ? '' : known ? (portion().label.length < 30 ? '' : portion().label) : typedIn ? '' : unit.unknown && n === 1 ? '1 serving' : sayAmount(unit, n);
+    full.textContent = !n || unit.small || quiet ? '' : [(!select || unit.label.length >= 30) && (unit.unknown && n === 1 ? '1 serving' : unit.say(n)), unit.weight && n !== 1 && `${tidyCount(unit.weight.size * n)} ${unit.weight.of} in total`].filter(Boolean).join(', ');
     full.hidden = !full.textContent;
   };
-  const show = () => {
-    clearErrors(el.closest('form'));
-    relabel();
-    const n = read();
-    if (!n) return;
-    const item = edited ? withAmount({ ...base, build: undefined, items: undefined }, n) : plainItem(n);
-    boxes().forEach((input, i) => { input.value = item[NUMBERS[i]] ?? ''; });
-    if (called && !(unit.unknown && n === 1)) { text = sayAmount(unit, n); called.value = text; }
+  const show = () => { clearErrors(count.closest('form')); relabel(); const n = read(); if (n) changed(n, unit); };
+  const step = (up) => {
+    const n = read() ?? 0;
+    count.value = unit.small ? Math.max(Math.min(10, n || 10), tidyCount(n + (up ? 10 : -10))) : up ? (n < 1 ? 1 : tidyCount(n + 1)) : n > 1 ? Math.max(0.5, tidyCount(n - 1)) : Math.min(n || 0.5, 0.5);
+    dirty = true;
+    show();
   };
+  count.addEventListener('input', show);
+  // To grams or ml it stays the same amount, said another way. To a piece it starts on one.
+  if (select) select.addEventListener('change', () => {
+    const [old, n] = [unit, read()];
+    unit = m.units[select.value];
+    count.value = !unit.small ? 1 : n && old.of === unit.of ? Math.round(n * old.size / unit.size * 10) / 10 || 1 : unit.first ?? 100;
+    dirty = true;
+    show();
+  });
+  relabel();
+  return {
+    parts: [select && h('label', {}, h('span', {}, 'Measured in'), select),
+      h('div', { class: 'field' }, label, h('div', { class: 'howmany' },
+        h('button', { type: 'button', 'aria-label': 'Less', onclick: () => step(false) }, '−'), count, h('button', { type: 'button', 'aria-label': 'More', onclick: () => step(true) }, '+')), full)],
+    read, unit: () => unit,
+    use: (now) => { m = now; unit = m.units[m.at]; count.value = m.count; relabel(); }, // only without a choice of measures
+  };
+}
+
+// How much of a food was eaten, for a food that was logged before. Changing it changes the numbers in the form with it.
+// all is the food list, so a food from it uses its published numbers. The rest is worked out from the numbers it was logged with.
+function amountBox(from, all) {
+  const typedIn = !from.source && !from.items; // the owner's own food: what the amount is called can be typed too
+  const measured = () => { const m = measuresOf(from, all); return typedIn ? { ...m, units: m.units.slice(0, 1) } : m; };
+  let text = from.portion ?? '';
+  let over = null; // numbers typed over the worked out ones, and the amount they are for
+  const called = typedIn && h('input', { name: 'called', type: 'text', autocomplete: 'off', maxlength: 60, placeholder: 'Like 1 cup or 150 g', value: text });
+  const boxes = () => NUMBERS.map((k) => el.closest('form')?.elements[k]);
+  const typed = () => Object.fromEntries(boxes().map((input, i) => { const n = readNumber(input.value); return [NUMBERS[i], Number.isNaN(n) ? null : n]; }));
+  const picker = amountPicker(measured(), (n, unit) => {
+    if (over && over.of !== unit.of) over = null;
+    const item = over ? scaled(over.numbers, unit.size * n / over.size) : unit.make(n);
+    boxes().forEach((input, i) => { input.value = item[NUMBERS[i]] ?? ''; });
+    if (called && !(unit.unknown && n === 1)) { text = unit.say(n); called.value = text; }
+  }, { quiet: typedIn });
   // Naming the amount says what the numbers in the boxes are for; it doesn't change them.
   const rename = () => {
     if (!called || called.value.trim() === text.trim()) return;
     text = called.value.trim();
-    unit = readAmount(text);
-    count.value = unit.count;
     from = { ...from, ...typed(), portion: text || undefined };
-    edited = false;
-    relabel();
+    over = null;
+    picker.use(measured());
   };
-  const typed = () => Object.fromEntries(boxes().map((input, i) => { const n = readNumber(input.value); return [NUMBERS[i], Number.isNaN(n) ? null : n]; }));
-  const step = (up) => {
-    const n = read() ?? 0;
-    count.value = small() ? Math.max(Math.min(10, n || 10), n + (up ? 10 : -10)) : up ? (n < 1 ? 1 : tidyCount(n + 1)) : n > 1 ? Math.max(0.5, tidyCount(n - 1)) : Math.min(n || 0.5, 0.5);
-    dirty = true;
-    show();
-  };
-  const el = h('div', { class: 'amount' },
-    select && h('label', {}, h('span', {}, 'Portion'), select),
-    h('div', { class: 'field' }, label, h('div', { class: 'howmany' },
-      h('button', { type: 'button', 'aria-label': 'Less', onclick: () => step(false) }, '−'), count, h('button', { type: 'button', 'aria-label': 'More', onclick: () => step(true) }, '+')), full),
+  const el = h('div', { class: 'amount' }, picker.parts,
     called && h('label', {}, h('span', {}, 'What that is'), called, h('small', {}, 'Naming the amount doesn’t change the numbers below.')));
-  count.addEventListener('input', show);
   if (called) called.addEventListener('change', rename);
-  select?.addEventListener('change', () => { edited = false; const p = portion(); count.value = p.first ?? (p.grams ? 100 : 1); show(); });
-  relabel();
   return {
     el,
     // A number was typed over: from now on the amount works from what is in the boxes.
     typedOver: () => {
-      const n = read();
+      const n = picker.read();
       if (!n) return;
-      const now = typed();
-      const item = plainItem(n);
-      edited = NUMBERS.some((k) => (now[k] ?? null) !== (item[k] ?? null));
-      base = { ...from, ...now, build: undefined, items: undefined, portion: known ? portionText(portion(), n) : sayAmount(unit, n) };
+      const [now, item, unit] = [typed(), picker.unit().make(n), picker.unit()];
+      over = NUMBERS.some((k) => (now[k] ?? null) !== (item[k] ?? null)) ? { numbers: now, size: unit.size * n, of: unit.of } : null;
     },
     // The food as it would be with the amount chosen now. Null if that isn't a sensible number.
-    item: () => { rename(); const n = read(); return n && (typedIn ? { ...plainItem(n), portion: unit.unknown && n === 1 ? undefined : sayAmount(unit, n) } : plainItem(n)); },
+    item: () => { rename(); const [n, unit] = [picker.read(), picker.unit()]; return n && (typedIn ? { ...unit.make(n), portion: unit.unknown && n === 1 ? undefined : unit.say(n) } : unit.make(n)); },
   };
 }
 
@@ -2263,11 +2266,11 @@ const FIT = 'Over 50 g carbs, over 30 g protein and under 20 g fat';
 let fitOnly = false;
 let draft = null; // the meal being made or changed, kept while foods are picked for it
 const newDraft = () => ({ kind: null, id: null, name: '', price: null, items: [], day: null, back: '#meals', start: '' });
-const contents = (d) => JSON.stringify([d.name, d.items, d.kind]);
+const contents = (d) => JSON.stringify([d.name, d.items, d.kind, d.date]);
 // The meal being made, unless nothing in it was changed. An untouched one is dropped, so it never nags or holds up an update.
 function unfinished() {
   if (draft && !draft.id && !draft.name.trim() && !draft.items.length) draft = null;
-  if (draft && contents(draft) === draft.start) draft = null;
+  if (draft && contents(draft) === draft.start) draft = draft.kept ?? null; // kept: see openLogged
   return draft;
 }
 const mealItem = ({ name, portion, source, build, times, calories, protein, carbs, fat }) =>
@@ -2275,28 +2278,38 @@ const mealItem = ({ name, portion, source, build, times, calories, protein, carb
 function startMeal(from) {
   const old = unfinished();
   draft = { ...newDraft(), ...from, items: [...(from.items ?? [])] };
-  draft.start = from.id ? contents(draft) : ''; // a saved meal has nothing to save until something changes
+  draft.start = from.id || from.logged ? contents(draft) : ''; // a saved meal has nothing to save until something changes
   dirty = false;
   location.hash = '#meal';
   if (old) toast('Your unfinished meal was replaced.', { label: 'Get it back', run: () => { draft = old; if (location.hash === '#meal') refresh(); else location.hash = '#meal'; } });
 }
+// A meal that was logged is changed in the same screen, but only for its own day: the saved meal it came from stays as it is.
+// "logged" is the id of the entry. Changes that aren't saved go when the owner leaves, and a new meal being made waits in "kept".
+function openLogged(entry) {
+  const kept = unfinished();
+  const day = dayHref(entry.date);
+  draft = { ...newDraft(), logged: entry.id, was: entry.date, date: entry.date, name: entry.name, items: [...entry.items], back: day, to: day, kept };
+  draft.start = contents(draft);
+}
+const leaveLogged = () => { if (draft?.logged) { draft = draft.kept; dirty = false; } };
 // "day" is the date to log the new meal on, when it is started from Add Food.
 const mealButton = (day, main) => h('button', { class: day ? 'open' : `btn${main ? ' main' : ''}`, type: 'button', onclick: () => {
   if (unfinished()) { dirty = false; location.hash = '#meal'; } else startMeal(day ? { day, back: `#add/${day}` } : {});
 } }, unfinished() ? 'Finish your meal' : 'Create a meal');
 
+// A logged meal: its foods added up, with the foods kept inside.
+const asMeal = ({ name, items }) => ({
+  ...mealTotals(items).total, name: name || (items.length > 1 ? `${items[0].name} + ${items.length - 1} more` : items[0].name),
+  portion: items.map((i) => (i.portion ? `${i.name}, ${i.portion}` : i.name)).join(' + '),
+  source: [...new Set(items.map((i) => i.source ?? 'typed in by you'))].join('; '), items,
+});
 async function logMeal(meal, date, { id = crypto.randomUUID(), fresh, to = date === dayKey() ? '#today' : `#day/${date}` } = {}) {
-  const { total } = mealTotals(meal.items);
   const now = Date.now();
   const [only] = meal.items;
   const entry = { id, date, ...await sectionFor(date, fresh), price: null, createdAt: now, updatedAt: now };
   // One food and no name of its own: log it as that food, so its ingredients can still be changed later.
   if (!meal.name && meal.items.length === 1) Object.assign(entry, only);
-  else Object.assign(entry, total, {
-    name: meal.name || `${only.name} + ${meal.items.length - 1} more`,
-    portion: meal.items.map((i) => (i.portion ? `${i.name}, ${i.portion}` : i.name)).join(' + '),
-    source: [...new Set(meal.items.map((i) => i.source ?? 'typed in by you'))].join('; '), items: meal.items,
-  });
+  else Object.assign(entry, asMeal(meal));
   await db.putEntry(entry);
   navigator.storage?.persist?.().catch(() => {});
   justAdded = entry.id;
@@ -2353,13 +2366,26 @@ async function mealsScreen() {
 }
 
 async function mealScreen() {
-  const { total, unknown } = mealTotals(draft.items);
+  const logged = draft.logged;
+  const foods = draft.open != null && await loadFoods().then((list) => [...list.all], (err) => { console.error(err); return null; });
+  const scanned = draft.open != null ? (await db.allScanned()).map(scannedFood) : [];
   const saved = draft.id && await db.getMeal(draft.id);
-  const done = () => { const to = draft.to ?? '#meals'; draft = null; dirty = false; location.hash = to; };
+  const done = () => { const to = draft.to ?? '#meals'; draft = draft.kept ?? null; dirty = false; location.hash = to; };
   const save = guard(async (event) => {
     event.preventDefault();
     clearErrors(form);
+    if (!amountsFine()) return;
     const name = draft.name.trim();
+    if (logged) {
+      if (!draft.items.length) return toast('Nothing is left in this meal. Add a food, or delete the meal.');
+      const day = form.elements.date.value;
+      if (!isDay(day)) return showError(form, 'date', 'Choose a date.');
+      const entry = await db.getEntry(logged);
+      if (entry) await db.putEntry({ ...entry, date: day, ...asMeal({ name, items: draft.items }), updatedAt: Date.now() });
+      draft.to = dayHref(day);
+      toast(entry ? 'Changes saved' : 'This meal was deleted, so nothing was changed.');
+      return done();
+    }
     if (!name) return showError(form, 'name', 'Enter a name to save this meal.');
     if (!draft.items.length) return toast('Add at least one food to this meal first.');
     const now = Date.now();
@@ -2371,18 +2397,72 @@ async function mealScreen() {
   const day = draft.day ?? dayKey();
   const log = guard(async () => {
     clearErrors(form);
+    if (!amountsFine()) return;
     if (!draft.items.length) return toast('Add at least one food to this meal first.');
     await logMeal({ name: draft.name.trim(), items: draft.items }, day);
     draft = null;
     dirty = false;
   }, 'Not saved. Your phone may be out of storage. Free some space and try again.');
-  const saveButton = h('button', { class: `btn${draft.day ? '' : ' main'}`, type: 'submit' }, draft.day ? 'Save for next time' : 'Save meal');
+  const saveButton = h('button', { class: `btn${draft.day ? '' : ' main'}`, type: 'submit' }, logged ? 'Save changes' : draft.day ? 'Save for next time' : 'Save meal');
   const logButton = !draft.id && !draft.to && h('button', { class: `btn${draft.day ? ' main' : ''}`, type: 'button', onclick: log }, `Add to ${day === dayKey() ? 'today' : dayName(day)}`);
   const remove = guard(async () => {
     await db.deleteMeal(saved.id);
     done();
     toast(`Deleted ${saved.name}`, { label: 'Undo', run: guard(async () => { await db.putMeal(saved); if (!dirty) refresh(); }, 'Could not bring it back.') });
   }, 'Not deleted. Try again.');
+  const removeLogged = guard(async () => {
+    const entry = await db.getEntry(logged);
+    await db.deleteEntry(logged);
+    done();
+    if (entry) toastDeleted(entry);
+  }, 'Not deleted. Try again.');
+  // Each food with its amount. Changing one is shown right here, without drawing the screen again under the owner's finger.
+  let picker = null;
+  let whole1 = null; // the box for the whole meal at once
+  const amountsFine = () => {
+    if (picker && !picker.read()) return showError(form, 'count', 'Enter an amount above 0, like 1 or 1.5.');
+    if (whole1 && !(readNumber(whole1.value) > 0)) return showError(form, 'whole', 'Enter an amount above 0, like 1 or 0.5.');
+    return true;
+  };
+  const totals = h('div', { class: 'note', style: 'margin:0', 'aria-live': 'polite' });
+  const addUp = () => { const { total, unknown } = mealTotals(draft.items); totals.replaceChildren(...[h('b', {}, `Total: ${whole(total.calories ?? 0)} calories`), h('p', {}, macroLine(total)), unknown.length > 0 && h('p', {}, unknownText(unknown))].filter(Boolean)); };
+  addUp();
+  const rows = draft.items.map((item, i) => {
+    const lines = h('div', {});
+    const cal = h('span', { class: 'cal' });
+    const show = () => { const now = draft.items[i]; lines.replaceChildren(...detailLines(now).filter(Boolean), h('div', { class: 'detail' }, sourceText(now))); cal.textContent = whole(now.calories ?? 0); };
+    show();
+    const open = draft.open === i;
+    if (open) picker = amountPicker(measuresOf(item, foods && [...scanned, ...foods]), (n, unit) => { draft.items[i] = unit.make(n); draft.whole = null; if (whole1) whole1.value = 1; show(); addUp(); });
+    const box = open && h('div', { class: 'amount' }, picker.parts);
+    const change = h('button', { type: 'button', class: 'x', 'aria-expanded': String(open), 'aria-label': `${open ? 'Close the' : 'Change the'} amount of ${item.name}`, onclick: () => {
+      clearErrors(form);
+      if (open && box.isConnected && !amountsFine()) return;
+      draft.open = open && box.isConnected ? null : i;
+      refresh();
+    } }, open ? 'Done' : 'Change amount');
+    return { show, close: () => { if (open) { box.remove(); change.textContent = 'Change amount'; change.setAttribute('aria-expanded', 'false'); } }, li: h('li', {},
+      h('span', {}, h('span', { class: 'name' }, item.name), lines), cal,
+      box, h('div', { class: 'links' }, change, item.build && h('a', { class: 'x', href: `#build/item/${i}` }, 'Change ingredients'),
+        h('button', { type: 'button', class: 'x', 'aria-label': `Remove ${item.name}`, onclick: () => { draft.items.splice(i, 1); draft.open = null; draft.whole = null; refresh(); } }, 'Remove'))) };
+  });
+  const wholeMeal = () => {
+    draft.whole = { items: [...draft.items] }; // 1 is always what is listed when the screen is drawn
+    const change = (n) => {
+      if (!(n > 0 && n <= 100)) return;
+      draft.whole ??= { items: [...draft.items] };
+      draft.items = draft.whole.items.map((item) => withAmount(item, Math.max(0.01, tidyCount(amountOn(item).count * n))));
+      draft.open = null;
+      picker = null;
+      rows.forEach((r) => { r.close(); r.show(); });
+      addUp();
+    };
+    whole1 = h('input', { id: 'whole', name: 'whole', type: 'text', inputmode: 'decimal', autocomplete: 'off', value: 1, oninput: () => { clearErrors(form); change(readNumber(whole1.value)); } });
+    const step = (up) => { const n = readNumber(whole1.value) || 0; whole1.value = Math.max(0.5, tidyCount(n + (up ? 0.5 : -0.5))); dirty = true; clearErrors(form); change(Number(whole1.value)); };
+    return h('div', { class: 'field' }, h('label', { for: 'whole' }, 'How much of the whole meal'), h('div', { class: 'howmany' },
+      h('button', { type: 'button', 'aria-label': 'Less of the meal', onclick: () => step(false) }, '−'), whole1, h('button', { type: 'button', 'aria-label': 'More of the meal', onclick: () => step(true) }, '+')),
+    h('small', {}, '0.5 is half of every food in it, 2 is double.'));
+  };
   const kinds = h('div', { class: 'pick', role: 'group', 'aria-label': 'Kind of meal' });
   const showKinds = () => kinds.replaceChildren(...KINDS.slice(0, 2).map(([k, label]) => h('button', { type: 'button', 'aria-pressed': String(draft.kind === k), onclick: () => {
     draft.kind = draft.kind === k ? null : k;
@@ -2394,21 +2474,22 @@ async function mealScreen() {
   const form = h('form', { novalidate: true, onsubmit: save },
     field('Meal name', 'name', draft.name, draft.day ? '(optional)' : null, { maxlength: 120, autocapitalize: 'sentences', oninput: (e) => { draft.name = e.target.value; } }),
     h('div', { class: 'field' }, h('span', {}, 'Foods in this meal'),
-      draft.items.length ? h('ul', { class: 'list items' }, draft.items.map((item, i) => h('li', {},
-        h('span', {}, h('span', { class: 'name' }, item.name), detailLines(item), h('div', { class: 'detail' }, sourceText(item))),
-        h('span', { class: 'cal' }, whole(item.calories ?? 0)),
-        h('div', { class: 'links' }, item.build && h('a', { class: 'x', href: `#build/item/${i}` }, 'Change ingredients'), h('button', { type: 'button', class: 'x', 'aria-label': `Remove ${item.name}`, onclick: () => { draft.items.splice(i, 1); refresh(); } }, 'Remove')))))
+      rows.length ? h('ul', { class: 'list items' }, rows.map((r) => r.li))
         : h('p', { class: 'soft plainweight' }, 'None yet.')),
     h('div', { class: 'pair' },
       h('a', { class: 'btn', href: '#restaurants' }, 'Build from a restaurant'),
       h('a', { class: 'btn', href: '#add/meal' }, 'Add a food')),
-    draft.items.length > 0 && h('div', { class: 'note', style: 'margin:0' }, h('b', {}, `Total: ${whole(total.calories ?? 0)} calories`), h('p', {}, macroLine(total)), unknown.length > 0 && h('p', {}, unknownText(unknown))),
-    h('div', { class: 'field' }, h('span', {}, 'Takeaway or home-made?', h('small', {}, ' (optional, for Suggest a meal)')), kinds),
+    logged && rows.length > 0 && wholeMeal(),
+    rows.length > 0 && totals,
+    logged && field('Date', 'date', draft.date, null, { type: 'date', required: true, oninput: (e) => { draft.date = e.target.value; } }),
+    !logged && h('div', { class: 'field' }, h('span', {}, 'Takeaway or home-made?', h('small', {}, ' (optional, for Suggest a meal)')), kinds),
     h('div', { class: 'btns', style: 'margin-top:0' },
       ...(draft.day ? [logButton, saveButton] : [saveButton, logButton]).filter(Boolean),
       saved && h('button', { class: 'btn', type: 'button', onclick: remove }, 'Delete meal'),
-      h('button', { class: 'btn quiet', type: 'button', onclick: done }, draft.id ? 'Cancel changes' : 'Discard meal')));
-  return [h('div', { class: 'head' }, h('h1', { tabindex: -1 }, draft.id ? 'Change Meal' : draft.to ? 'Save Meal' : 'Create a Meal')), form];
+      logged && h('button', { class: 'btn', type: 'button', onclick: () => { const { name, items, kept } = draft; draft = kept; startMeal({ back: `#edit/${logged}`, name, items }); } }, 'Save as a new meal'),
+      logged && h('button', { class: 'btn', type: 'button', onclick: removeLogged }, 'Delete from this day'),
+      !logged && h('button', { class: 'btn quiet', type: 'button', onclick: done }, draft.id ? 'Cancel changes' : 'Discard meal')));
+  return [h('div', { class: 'head' }, h('h1', { tabindex: -1 }, logged ? 'Edit This Meal' : draft.id ? 'Change Meal' : draft.to ? 'Save Meal' : 'Create a Meal'), logged && h('p', { class: 'soft' }, `Only for ${draft.was === dayKey() ? 'today' : dayName(draft.was)}. The saved meal won’t change.`)), form];
 }
 
 const SUBWAY = { id: 'new', name: 'Subway', what: 'Subs, wraps and salads' }; // it has its own builder
@@ -2854,6 +2935,7 @@ async function draw() {
   let tab = route;
   let page;
   let up = null; // the screen the back arrow goes to; the five main screens have none
+  if (!(route === 'edit' && draft?.logged === arg) && !['meal', 'restaurants'].includes(route) && !(arg === 'item' || arg === 'meal' || arg2 === 'meal')) leaveLogged();
   try {
     if (route === 'suggest' || ((!idea || idea.planned) && (route === 'idea' || (route === 'build' && arg === 'idea')))) { tab = 'today'; page = await suggestScreen(); up = '#today'; }
     else if (route === 'ideas') { tab = 'today'; page = await ideasScreen(); up = '#suggest'; }
@@ -2871,7 +2953,7 @@ async function draw() {
         : isShop(shopId) ? (shopId === 'subway' || (await loadShops()).find((s) => s.id === shopId)?.menu.length ? `#start/${shopId}/${whereTo(arg2)}` : before) : `#food/${arg}/${whereTo(arg2)}`; }
     else if (route === 'start') { tab = arg2 === 'meal' ? 'meals' : 'add'; page = await startScreen(arg, whereTo(arg2)); up = arg2 === 'meal' ? '#restaurants' : addPage(whereTo(arg2)); }
     else if (route === 'restaurants') { tab = 'meals'; page = await restaurantsScreen(); up = '#meal'; }
-    else if (route === 'meal' || route === 'meals') { tab = 'meals'; up = route === 'meal' && draft ? draft.back : null; page = up ? await mealScreen() : await mealsScreen(); }
+    else if (route === 'meal' || route === 'meals') { tab = route === 'meal' && draft?.logged ? dayTab(draft.date) : 'meals'; up = route === 'meal' && draft ? draft.back : null; page = up ? await mealScreen() : await mealsScreen(); }
     else if (route === 'settings') { page = await settingsScreen(); up = arg === 'suggest' ? (/^#dayplan\//.test(previous) ? previous : '#suggest') : null; }
     else if (route === 'plan' && isDay(arg)) { tab = dayTab(arg); page = await planScreen(arg); up = dayHref(arg); }
     else if (['dayplan', 'swap', 'planned'].includes(route) && isDay(arg)) {
@@ -2886,7 +2968,8 @@ async function draw() {
     else if (route === 'day' && isDay(arg)) { if (previous === '#history') daysFrom = 'history'; else if (['#today', ''].includes(previous)) daysFrom = 'today'; tab = dayTab(arg); page = await dayScreen(arg); up = `#${daysFrom}`; }
     else {
       const entry = route === 'edit' ? await db.getEntry(arg) : null;
-      if (entry) { tab = dayTab(entry.date); page = await foodScreen(entry); up = entry.date === dayKey() ? '#today' : `#day/${entry.date}`; }
+      if (entry?.items?.length) { if (draft?.logged !== arg) openLogged(entry); tab = dayTab(entry.date); page = await mealScreen(); up = draft.back; }
+      else if (entry) { tab = dayTab(entry.date); page = await foodScreen(entry); up = entry.date === dayKey() ? '#today' : `#day/${entry.date}`; }
       else { tab = 'today'; page = await dayScreen(dayKey()); }
     }
   } catch (err) {
