@@ -37,7 +37,7 @@
   --link: var(--top);
   --over: color-mix(in srgb, var(--pop) 65%, var(--top)); /* the part of a day past the target; must differ from --link */
   --bad: #b3131f;
-  --good: #0a5a33; --good-tint: #d5f5e1; --high: #a30f1d; --high-tint: #ffe0de; /* tags on the coloured top, the same in light and dark */
+  --good: #0a5a33; --good-tint: #d5f5e1; --high: #a30f1d; --high-tint: #ffe0de; --low: #6e4300; --low-tint: #ffe7ad; /* tags on the coloured top, the same in light and dark */
   --tabs: 3.75rem;
   --side: 1.25rem;
 }
@@ -142,6 +142,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round
 .weekly .tag { margin-left: .375rem; }
 .tag { display: inline-block; padding: .0625rem .4375rem; border-radius: .375rem; font-size: .9375rem; line-height: 1.35; font-weight: 700; white-space: nowrap; color: var(--good); background: var(--good-tint); }
 .tag.high { color: var(--high); background: var(--high-tint); }
+.tag.low { color: var(--low); background: var(--low-tint); }
 .weekbars { display: grid; grid-template-columns: repeat(7, 1fr); gap: .5rem; margin-top: 1rem; }
 .weekbars a { display: grid; gap: .375rem; justify-items: center; color: var(--on-top-soft); font-size: .75rem; text-decoration: none; }
 .weekbars .col { position: relative; width: 100%; height: 6.5rem; }

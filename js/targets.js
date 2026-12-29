@@ -66,6 +66,7 @@ export function finish(base, own = {}) {
 
 export const WEEK_NEEDS = 4; // days with food, before there is an average
 const BUFFER = 100; // this many calories or more over the target is too much; the weight trend uses the same
+const FAR_UNDER = 300; // and this many or more under is too little, or a meal that wasn't logged
 // days: { eaten: totals, or null if nothing was logged, targets }. Only days with both count, so the average and its target are about the same days.
 export function averageWeek(days) {
   const counted = days.filter((d) => d.eaten && d.targets?.calories > 0);
@@ -74,7 +75,7 @@ export function averageWeek(days) {
   const all = (of) => Object.fromEntries(['calories', 'protein', 'carbs', 'fat'].map((k) => [k, counted.every((d) => of(d)[k] != null) ? average((d) => of(d)[k]) : null]));
   const [eaten, target] = [all((d) => d.eaten), all((d) => d.targets)];
   const diff = Math.round(eaten.calories) - Math.round(target.calories);
-  return { count: counted.length, eaten, target, diff, high: diff >= BUFFER };
+  return { count: counted.length, eaten, target, diff, high: diff >= BUFFER, low: diff <= -FAR_UNDER };
 }
 
 /* ---------- Weight ---------- */

@@ -120,8 +120,8 @@ async function lastWeek() {
   }));
   return { days, ...averageWeek(days) };
 }
-// How far the average is from its target: red when it is well over, green when it is under or close. The + or − says the same without the colour.
-const offTag = ({ diff, high }) => h('span', { class: high ? 'tag high' : 'tag' }, diff ? signed(diff) : '±0');
+// How far the average is from its target: red when it is well over, amber when it is far under, green in between. The + or − says the same without the colour.
+const offTag = ({ diff, high, low }) => h('span', { class: high ? 'tag high' : low ? 'tag low' : 'tag' }, diff ? signed(diff) : '±0');
 const offWords = ({ diff }) => (diff ? `${whole(Math.abs(diff))} ${diff > 0 ? 'over' : 'under'} your average target` : 'exactly your average target');
 
 // What is left today and the meters, inside the coloured top. week: only on Today, and only with enough days in it.
