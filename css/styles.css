@@ -176,6 +176,23 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round
 }
 .cheat[aria-pressed=true] { color: var(--on-pop); background: var(--pop); }
 .cheat svg { width: 1.125rem; height: 1.125rem; stroke-width: 2.5; }
+/* One quiet line. Each is still 44px high to tap. */
+.supplements { position: relative; display: flex; margin: -.75rem 0 .25rem; font-size: .875rem; }
+.supplements button, .supplements a { display: flex; align-items: center; min-width: 2.75rem; min-height: 2.75rem; color: var(--faint); }
+.supplements button { gap: .375rem; max-width: 100%; padding: 0; border: 0; font: inherit; text-align: left; overflow-wrap: anywhere; background: none; cursor: pointer; }
+.supplements div { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; column-gap: .75rem; }
+.supplements a { font-size: .75rem; }
+.supplements div + a { flex: none; justify-content: flex-end; margin-right: -1rem; padding-right: 1rem; } /* its tap area runs into the edge of the page */
+.supplements i { flex: none; width: 1.625rem; height: 1rem; padding: .125rem; border-radius: .5rem; background: var(--edge); transition: background .18s; }
+.supplements i::before { content: ""; display: block; width: .75rem; height: .75rem; border-radius: 50%; background: var(--page); transition: translate .18s; }
+.supplements button[aria-checked=true] i { background: var(--link); }
+.supplements button[aria-checked=true] i::before { translate: .625rem; }
+@media (prefers-reduced-motion: reduce) { .supplements i, .supplements i::before { transition: none; } }
+.mine { margin-bottom: 1.25rem; }
+.mine .name { flex: 1; min-width: 0; }
+.mine form { flex: 1; padding: .5rem 0; }
+.usual { margin-bottom: 1.25rem; }
+.usual .pick button { flex: none; }
 .cheated { display: inline-block; margin-left: .5rem; padding: .0625rem .4375rem; border-radius: .375rem; font-size: .875rem; font-weight: 650; color: var(--link); background: var(--tint); white-space: nowrap; }
 .message { width: min(22rem, calc(100% - 2.5rem)); padding: 0; border: 0; border-radius: 1rem; color: var(--ink); background: var(--page); }
 .message::backdrop { background: rgb(0 0 0 / .5); }
