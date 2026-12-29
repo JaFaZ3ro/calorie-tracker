@@ -124,16 +124,68 @@ async function lastWeek() {
 const offTag = ({ diff, high, low }) => h('span', { class: high ? 'tag high' : low ? 'tag low' : 'tag' }, diff ? signed(diff) : '±0');
 const offWords = ({ diff }) => (diff ? `${whole(Math.abs(diff))} ${diff > 0 ? 'over' : 'under'} your average target` : 'exactly your average target');
 
+/* ---------- Cheat days ---------- */
+
+// The owner picked these words. The jokes are about the streak and the vegetables, never about the owner.
+const CHEERS = [
+  'Enjoy it! Nobody ever looked back fondly on the night they skipped dessert.',
+  'Good call. Life’s too short to weigh the birthday cake.',
+  'Go be with your people. The chicken and rice will still be here tomorrow.',
+  'One day won’t undo your hard work. Have the fries.', // only on the first day
+  'Permission granted, not that you needed it. Have fun!',
+  'Food is for sharing too. Put the phone down and enjoy it.',
+];
+const NUDGES = { // from this many in a row
+  4: 'Four in a row! At this point it’s less of a cheat day and more of a lifestyle. Back on track tomorrow?',
+  5: 'Day five. Your vegetables have filed a missing persons report.',
+  6: 'Six days! The broccoli has started seeing other people.',
+  7: 'A full week. We’re calling that a holiday. Hope it was a good one! Ready when you are.',
+};
+// The setting "cheat" is { date: { on, updatedAt } }. One that was turned off stays in it, so an old backup can't turn it on again.
+const isCheat = (cheat, date) => cheat?.[date]?.on === true;
+const cheatsInARow = (cheat, date) => (isCheat(cheat, date) ? 1 + cheatsInARow(cheat, shiftDay(date, -1)) : 0);
+
+async function setCheat(date, plans) {
+  const cheat = await inTurn(async () => {
+    const now = { ...await db.getSetting('cheat') };
+    now[date] = { on: !isCheat(now, date), updatedAt: Date.now() };
+    await db.putSetting('cheat', now);
+    return now;
+  });
+  const on = isCheat(cheat, date);
+  await refresh(); // not inside inTurn: drawing the day waits for its turn too
+  if (!on) return toast('Cheat day turned off');
+  if (date !== dayKey()) return toast('Marked as a cheat day');
+  const row = cheatsInARow(cheat, date);
+  if (row >= 4) return cheatMessage(NUDGES[Math.min(row, 7)], plans);
+  let n = ((await db.getSetting('cheer') ?? -1) + 1) % CHEERS.length; // each time the next one
+  if (n === 3 && row > 1) n = 4;
+  await db.putSetting('cheer', n);
+  cheatMessage(CHEERS[n]);
+}
+function cheatMessage(words, plans) {
+  document.querySelector('dialog.message')?.remove();
+  const box = h('dialog', { class: 'message', 'aria-label': 'Cheat day', onclose: () => box.remove(), onclick: (e) => { if (e.target === box) box.close(); } },
+    h('div', {}, h('p', {}, words), h('div', { class: 'btns' },
+      plans && h('a', { class: 'btn main', href: `#dayplan/${tomorrow()}`, onclick: () => box.close() }, 'Plan tomorrow'),
+      h('button', { type: 'button', class: plans ? 'btn' : 'btn main', onclick: () => box.close() }, plans ? 'Close' : 'Thanks'))));
+  document.body.append(box);
+  box.showModal();
+}
+window.addEventListener('hashchange', () => document.querySelector('dialog.message')?.close());
+
 // What is left today and the meters, inside the coloured top. week: only on Today, and only with enough days in it.
-function summary(total, targets, week) {
+// On a cheat day it only says what was eaten, so nothing is left or over.
+function summary(total, wanted, week, cheat) {
+  const targets = cheat ? null : wanted;
   const goal = targets?.calories;
   const left = goal ? Math.round(goal) - Math.round(total.calories) : null;
   return h('div', { class: 'left' },
     h('div', { class: 'leftrow' },
       h('div', {}, h('p', { class: 'big' }, whole(goal ? Math.abs(left) : total.calories)),
-        h('p', { class: 'bigword' }, !goal ? 'calories' : left < 0 ? 'calories over' : 'calories left')),
+        h('p', { class: 'bigword' }, cheat ? 'calories eaten' : !goal ? 'calories' : left < 0 ? 'calories over' : 'calories left')),
       h('div', { class: 'leftside' },
-        goal > 0 && week?.eaten && h('a', { class: 'weekly', href: '#history', 'aria-label': `7-day average: ${whole(week.eaten.calories)} calories, ${offWords(week)}. Open History` },
+        wanted?.calories > 0 && week?.eaten && h('a', { class: 'weekly', href: '#history', 'aria-label': `7-day average: ${whole(week.eaten.calories)} calories, ${offWords(week)}. Open History` },
           h('span', { class: 'soft' }, '7-day average'), h('span', {}, h('b', {}, whole(week.eaten.calories)), offTag(week))),
         goal > 0 && h('p', { class: 'soft' }, `${whole(total.calories)} of ${whole(goal)} eaten`))),
     goal > 0 && dayBar(total.calories, goal),
@@ -492,7 +544,8 @@ document.addEventListener('touchcancel', endSwipe);
 async function dayScreen(date) {
   const isToday = date === dayKey();
   const ahead = date > dayKey();
-  const [entries, plan, planned, next, counts, week] = await Promise.all([db.entriesOn(date), planOn(date), (isToday || ahead) && db.getPlan(date), isToday && db.getPlan(tomorrow()), db.getSetting('mealCounts'), isToday && lastWeek()]);
+  const [entries, plan, planned, next, counts, week, cheats] = await Promise.all([db.entriesOn(date), planOn(date), (isToday || ahead) && db.getPlan(date), isToday && db.getPlan(tomorrow()), db.getSetting('mealCounts'), isToday && lastWeek(), db.getSetting('cheat')]);
+  const cheat = isCheat(cheats, date);
   const { targets, profile } = plan;
   const weight = isToday && profile && await weightTrend();
   const weighed = weight && weight.weights.find((w) => w.date === date);
@@ -502,8 +555,9 @@ async function dayScreen(date) {
   const hasTargets = targets && ['calories', 'protein', 'carbs', 'fat'].some((k) => targets[k]);
   const page = [
     h('div', { class: 'head', 'data-day': date }, h('h1', { tabindex: -1 }, near ? dayLabel(date) : WEEKDAYS[toDate(date).getDay()]), datePicker(date),
-      summary(total, targets, week),
-      plan.calc && h('a', { class: 'daytype', href: `#plan/${date}` }, h('span', {}, h('b', {}, dayTitle(plan.sessions)), ownText(plan.own) && h('small', {}, ownText(plan.own))), h('span', {}, 'Change'))),
+      summary(total, targets, week, cheat),
+      plan.calc && h('a', { class: 'daytype', href: `#plan/${date}` }, h('span', {}, h('b', {}, dayTitle(plan.sessions)), ownText(plan.own) && h('small', {}, ownText(plan.own))), h('span', {}, 'Change')),
+      !ahead && h('button', { type: 'button', class: 'cheat', 'aria-pressed': String(cheat), onclick: guard(() => setCheat(date, targets?.calories > 0), 'Not saved. Try again.') }, cheat && icon('M5 12.5l4.5 4.5L19 7.5'), 'Cheat day')),
     installNote(),
     plan.short > 0 && h('p', { class: 'note' }, shortText(plan)),
     weight && !waiting && (weight.trend.state === 'suggest' || weight.farOff) && h('p', { class: 'note' }, 'Your weight trend suggests changing your targets. Nothing changes unless you say so. ', h('a', { href: '#weight' }, 'Have a look')),
@@ -2438,10 +2492,11 @@ function weekChart(week) {
 }
 
 async function historyScreen() {
-  const [entries, targets, profile, kept, week] = await Promise.all([db.allEntries(), db.getSetting('targets'), inTurn(settle), db.allDays(), lastWeek()]);
+  const [entries, targets, profile, kept, week, cheats] = await Promise.all([db.allEntries(), db.getSetting('targets'), inTurn(settle), db.allDays(), lastWeek(), db.getSetting('cheat')]);
   const plans = new Map(kept.map((d) => [d.date, d]));
   const days = new Map();
   for (const e of entries) days.set(e.date, [...(days.get(e.date) ?? []), e]);
+  for (const date of Object.keys(cheats ?? {})) if (isCheat(cheats, date) && !days.has(date)) days.set(date, []); // a cheat day with nothing logged still shows
   const sorted = [...days].sort(([a], [b]) => (a < b ? 1 : -1)).map(([date, list]) => ({ date, list, total: totalsOf(list) }));
   const biggest = Math.max(0, ...sorted.map((d) => d.total.calories));
   // Each day against its own target. With no target, bars compare with the biggest day.
@@ -2453,7 +2508,7 @@ async function historyScreen() {
   }
   let month = '';
   let list;
-  for (const { date, total } of sorted) {
+  for (const { date, list: foods, total } of sorted) {
     const name = toDate(date).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
     if (name !== month) {
       month = name;
@@ -2461,10 +2516,10 @@ async function historyScreen() {
       page.push(h('h2', { class: 'month' }, name), list);
     }
     list.append(h('li', {}, h('a', { href: `#day/${date}` },
-      h('span', {}, h('span', { class: 'name' }, dayName(date)),
-        h('div', { class: 'detail' }, MACROS.map(([k, label]) => `${label} ${whole(total[k])}`).join(', '))),
-      h('span', { class: 'cal' }, whole(total.calories), h('small', {}, 'calories')),
-      dayBar(total.calories, goalOn(date)))));
+      h('span', {}, h('span', { class: 'name' }, dayName(date)), isCheat(cheats, date) && h('span', { class: 'cheated' }, 'Cheat day'),
+        h('div', { class: 'detail' }, !foods.length ? 'Nothing logged' : MACROS.map(([k, label]) => `${label} ${whole(total[k])}`).join(', '))),
+      foods.length > 0 && h('span', { class: 'cal' }, whole(total.calories), h('small', {}, 'calories')),
+      foods.length > 0 && dayBar(total.calories, goalOn(date)))));
   }
   return page;
 }
@@ -2610,8 +2665,8 @@ const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platfor
 
 async function exportBackup() {
   const profile = await inTurn(settle);
-  const [entries, meals, scanned, targets, leaveOut, days, weights, plans, powder] = await Promise.all([db.allEntries(), db.allMeals(), db.allScanned(), db.getSetting('targets'), db.getSetting('leaveOut'), db.allDays(), db.allWeights(), db.allPlans(), db.getSetting('powder')]);
-  const data = { app: APP, format: 10, exportedAt: new Date().toISOString(), targets: targets ?? null, leaveOut: leaveOut ?? null, profile: profile ?? null, entries, meals, scanned, days, weights, plans, powder: powder ?? null };
+  const [entries, meals, scanned, targets, leaveOut, days, weights, plans, powder, cheat] = await Promise.all([db.allEntries(), db.allMeals(), db.allScanned(), db.getSetting('targets'), db.getSetting('leaveOut'), db.allDays(), db.allWeights(), db.allPlans(), db.getSetting('powder'), db.getSetting('cheat')]);
+  const data = { app: APP, format: 11, exportedAt: new Date().toISOString(), targets: targets ?? null, leaveOut: leaveOut ?? null, profile: profile ?? null, entries, meals, scanned, days, weights, plans, powder: powder ?? null, cheat: cheat ?? null };
   const file = new File([JSON.stringify(data, null, 2)], `calorie-backup-${dayKey()}.json`, { type: 'application/json' });
   let shared = false;
   // iPhone Home Screen apps save files most reliably from the share sheet ("Save to Files").
@@ -2659,6 +2714,7 @@ function cleanMeal(m) {
 }
 // One word or phrase for Never suggest. "Egg" and "eggs" both mean the Eggs button.
 const cleanWord = (w) => { const t = cleanText(w, 40)?.toLowerCase(); return t && plain(t).trim() ? groupOf(t) ?? t : null; };
+const cleanCheat = (c) => Object.fromEntries(Object.entries(c && typeof c === 'object' ? c : {}).filter(([date, d]) => isDay(date) && typeof d?.on === 'boolean').map(([date, d]) => [date, { on: d.on, updatedAt: cleanTime(d.updatedAt) }]));
 function cleanLeaveOut(l) {
   if (!l || typeof l !== 'object') return null;
   const list = (x) => (Array.isArray(x) ? x : []);
@@ -2749,7 +2805,7 @@ async function importBackup(file) {
   if (data?.app !== APP || !Array.isArray(data.entries)) {
     return toast('That isn’t a Calorie Tracker backup. Nothing was changed.');
   }
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10].includes(data.format)) return toast('That backup is from a newer version. Go online, reopen the app, then try again.');
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].includes(data.format)) return toast('That backup is from a newer version. Go online, reopen the app, then try again.');
   const entries = data.entries.map(cleanEntry).filter(Boolean);
   const givenMeals = Array.isArray(data.meals) ? data.meals : []; // backups from version 1 have none
   const meals = givenMeals.map(cleanMeal).filter(Boolean);
@@ -2764,7 +2820,7 @@ async function importBackup(file) {
   const targets = t && typeof t === 'object'
     ? { ...Object.fromEntries(['calories', 'protein', 'carbs', 'fat'].map((k) => [k, cleanNumber(t[k])])), updatedAt: cleanTime(t.updatedAt) }
     : null;
-  const { added, updated } = await db.mergeBackup({ entries, meals, scanned, targets, leaveOut: cleanLeaveOut(data.leaveOut), days, weights, plans, powder: cleanPowder(data.powder), profile: cleanProfile(data.profile) }); // leaveOut is new in format 4
+  const { added, updated } = await db.mergeBackup({ entries, meals, scanned, targets, leaveOut: cleanLeaveOut(data.leaveOut), days, weights, plans, powder: cleanPowder(data.powder), profile: cleanProfile(data.profile), cheat: cleanCheat(data.cheat) }); // leaveOut is new in format 4, cheat in 11
   const skipped = data.entries.length - entries.length + givenMeals.length - meals.length + givenScanned.length - scanned.length + givenDays.length - days.length + givenWeights.length - weights.length + givenPlans.length - plans.length;
   dirty = false;
   await refresh();
