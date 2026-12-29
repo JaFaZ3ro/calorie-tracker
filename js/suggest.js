@@ -183,7 +183,7 @@ export const scaled = (part, by) => Math.min(part.most, Math.max(part.step, Math
 
 /* ---------- Takeaway ---------- */
 
-export const PLACES = [['subway', 'Subway'], ['chipotle', 'Chipotle'], ['dominos', 'Domino’s'], ['jjbean', 'JJ Bean'], ['tims', 'Tim Hortons'], ['whitespot', 'White Spot'], ['kfc', 'KFC']];
+export const PLACES = [['subway', 'Subway'], ['chipotle', 'Chipotle'], ['dominos', 'Domino’s'], ['jjbean', 'JJ Bean'], ['tims', 'Tim Hortons'], ['whitespot', 'White Spot'], ['kfc', 'KFC'], ['keg', 'The Keg']];
 const MAIN = ['lunch', 'dinner'];
 const TIMES = { morning: ['breakfast'], main: MAIN, small: ['snack'] }; // home-made meals only know these three
 const SUGARY = /cookie|brownie/i;
@@ -309,24 +309,31 @@ function* shopIdeas(shop, cost, simple) {
   }
 }
 
-// White Spot: a dish as it comes, or with one thing beside it. It doesn't say what goes in a dish, so where the name leaves out
+// White Spot and The Keg: a dish as it comes, or with one thing beside it. White Spot doesn't say what goes in a dish, so where the name leaves out
 // meat, eggs or nuts that may well be in there, the words here let Never suggest hide it.
 const BESIDE = { breakfast: ['Breakfast sides|Fruit', 'Breakfast sides|Scrambled eggs', 'Breakfast sides|Back bacon (3 slices)'],
   salad: ['Chicken, fish and prawns|Chargrilled chicken', 'Chicken, fish and prawns|Baked steelhead', 'Chicken, fish and prawns|Garlic prawns'],
   other: ['Sides|Fries', 'Sides|Coleslaw (1 scoop)', 'Sides|Half Caesar salad', 'Sides|Half Spot salad', 'Sides|Mashed potatoes'] };
 const INSIDE = [[/legendary|double double|bigger/i, 'beef'], [/benedict|benny|hash|hearty|sunny/i, 'egg'], [/classic benedict|denver|sunny/i, 'ham'], [/cheesesteak/i, 'beef cheese'], [/thai|panang|curry/i, 'peanut'], [/burger/i, 'mayo']];
+// The Keg lists its steaks alone, so they can have any side. For most of the rest it doesn't say if a side is included, so none is added. It lists allergens (inside).
+const KEG_SIDES = ['Garlic mashed potatoes', 'Baked potato (plain)', 'Beets & green beans', 'Seasonal vegetables', 'Side Caesar salad', 'Side mixed greens salad', 'Mushroom rice', 'Fries (with ketchup)'].map((s) => `Sides|${s}`);
+const KEG_BESIDE = { steak: KEG_SIDES, salad: ['Grilled chicken breast (5 oz)', 'Sirloin (4 oz)', 'Grilled jumbo shrimp (5 pieces)'].map((s) => `Add to your meal|${s}`) };
+function besideOf(shop, size, dish) {
+  if (shop.id === 'keg') return /frites|to share/.test(dish.name) || (size === 'salad' && /cobb|baja|santa fe/i.test(dish.name)) ? [] : /no side/.test(dish.name) ? KEG_SIDES : KEG_BESIDE[size] ?? [];
+  return BESIDE[size] ?? (size === 'pasta' ? BESIDE.salad : /with fries/.test(dish.name) ? [] : BESIDE.other);
+}
 function* dishIdeas(shop, cost, simple) {
   for (const [size] of shop.sizes) {
-    if (size === 'pirate') continue; // for children
+    if (['pirate', 'kids'].includes(size)) continue; // for children
     for (const dish of shop.parts.filter((p) => p.group === shop.main && p.sizes[size])) {
-      for (const beside of [null, ...(simple ? [] : BESIDE[size] ?? (size === 'pasta' ? BESIDE.salad : /with fries/.test(dish.name) ? [] : BESIDE.other))]) {
+      for (const beside of [null, ...(simple ? [] : besideOf(shop, size, dish))]) {
         const parts = [dish.key, ...(beside ? [beside] : [])];
         if (parts.some((k) => looksWrong(shop.byKey.get(k), size))) continue;
         const build = { shop: shop.id, size, parts: Object.fromEntries(parts.map((k) => [k, 1])) };
         const numbers = numbersIn(totalOfOrder(build, shop));
         const extra = beside && shop.byKey.get(beside).name;
-        yield { place: shop.id, times: size === 'breakfast' ? ['breakfast'] : MAIN, key: `${shop.id}-${dish.name}`, type: 'order', build, numbers, cost: cost(numbers) + (beside ? 0.05 : 0), secret: true,
-          texts: [dish.name, ...(extra ? [extra] : []), ...INSIDE.filter(([is]) => is.test(dish.name)).map(([, words]) => words)], source: describeOrder(build, shop).source,
+        yield { place: shop.id, times: size === 'breakfast' ? ['breakfast'] : MAIN, key: `${shop.id}-${dish.name}`, type: 'order', build, numbers, cost: cost(numbers) + (beside ? 0.05 : 0), secret: parts.some((k) => !shop.byKey.get(k).listed),
+          texts: [dish.name, ...(extra ? [extra] : []), ...parts.map((k) => shop.byKey.get(k).inside), ...(shop.id === 'keg' ? [] : INSIDE).filter(([is]) => is.test(dish.name)).map(([, words]) => words)], source: describeOrder(build, shop).source,
           name: `${shop.name} ${dish.name}`, says: extra ? [small(extra)] : [], kind: shop.sizes.find(([k]) => k === size)[1] };
       }
     }

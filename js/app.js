@@ -1166,14 +1166,14 @@ async function foodScreen(entry, where) {
     const small = typed.toLowerCase();
     const eaten = past.filter((p) => p.name.toLowerCase().includes(small) && p.name.toLowerCase() !== small).slice(0, typed ? 3 : 5);
     const found = typed.length > 1 ? searchFoods([...scanned, ...(foods?.all ?? [])], typed) : [];
-    const places = typed.length > 1 ? [...shops, ...MENU_ONLY].filter((s) => plain(typed) && (plain(s.name).startsWith(plain(typed)) || plain(typed).startsWith(plain(s.name)))) : [];
+    const places = typed.length > 1 ? [...shops, ...MENU_ONLY].filter((s) => plain(typed) && [plain(s.name), plain(s.name).replace(/^the /, '')].some((name) => name.startsWith(plain(typed)) || plain(typed).startsWith(name))) : [];
     const none = typed.length > 1 && foods && !found.length && !places.length;
     const left = found.length - look.shown;
     results.replaceChildren(...[
       typed.length < 2 && scanButton(where),
       eaten.length > 0 && h('div', { class: 'past' }, h('small', { class: 'soft' }, 'Eaten before'),
         eaten.map((p) => h('button', { type: 'button', onclick: () => pick(p) }, h('span', { class: 'name' }, p.name), h('span', { class: 'cal' }, whole(p.calories))))),
-      ...places.map((s) => h('a', { class: 'btn', href: orderFrom(s, where) }, s.menuOnly ? `See the ${s.name} menu` : `Build a ${s.name} order`)),
+      ...places.map((s) => h('a', { class: 'btn', href: orderFrom(s, where) }, s.menuOnly ? `See the ${s.name} menu` : `Build a ${s.name.replace(/^The /, '')} order`)),
       found.length > 0 && h('ul', { class: 'list days', 'aria-label': 'Foods found' }, found.slice(0, look.shown).map((f) => h('li', {}, h('a', { href: `#food/${f.id}/${where}` },
         h('span', {}, foodName(f.name), h('div', { class: 'detail' }, f.from === 'scanned' ? 'Scanned by you' : f.from === 'subway' ? `Subway Canada: ${f.group}` : f.place ? `${f.place} Canada: ${f.group}` : 'Health Canada')),
         h('span', { class: 'cal' }, whole(f.calories), h('small', {}, `per ${f.kind === 2 ? '6 inch' : f.per.split(' (')[0]}`)))))),
@@ -1763,7 +1763,7 @@ async function shopScreen(id, from) {
   }, shop.sizes[0][3] ? h('div', {}, sizes, amount) : sizes, h('div', {}, groups, rough), sum);
   show();
   return [
-    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, start ? start.name : `Build Your ${shop.name}`), start && h('p', { class: 'soft' }, shop.name)),
+    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, start ? start.name : shop.title ?? `Build Your ${shop.name}`), start && h('p', { class: 'soft' }, shop.name)),
     suggestedNote(from.idea),
     form,
     h('div', { class: 'note published' },

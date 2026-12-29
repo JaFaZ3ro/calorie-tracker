@@ -258,7 +258,7 @@ form > .dock { border-top: 1px solid var(--line); }
 .list a > span:first-child { flex: 1; min-width: 0; }
 .list a > .go { align-self: center; }
 .name { font-weight: 650; overflow-wrap: anywhere; }
-.name .more { display: block; font-size: .9375rem; line-height: 1.35; font-weight: 400; }
+.name .more { display: block; padding: 0; font-size: .9375rem; line-height: 1.35; font-weight: 400; }
 .more i { font-size: 0; }
 .detail { font-size: .875rem; color: var(--soft); overflow-wrap: anywhere; }
 .cal { flex: none; font-size: 1.0625rem; font-weight: 700; text-align: right; }
