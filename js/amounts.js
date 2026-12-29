@@ -67,3 +67,50 @@ export function findLogged(item, all) {
   }
   return null;
 }
+
+// What one of something weighs, when its name says so: "1 slice (30 g)" is 30 g.
+function weightIn(label) {
+  const m = label?.match(/(\d*\.?\d+) (g|ml)\)$/i);
+  return m && Number(m[1]) > 0 ? { size: Number(m[1]), of: m[2].toLowerCase() } : null;
+}
+// "3 medium bananas (354 g)" is 3 of "1 medium banana (118 g)".
+function onePiece(label) {
+  const m = label?.match(/^(\d*)(½|\.\d+)? ([^()]*[a-z]) \((\d*\.?\d+) (g|ml)\)$/i);
+  const n = m && Number(m[1] || 0) + (m[2] === '½' ? 0.5 : Number(m[2] ?? 0));
+  if (!n || n === 1) return null;
+  const word = n > 1 ? m[3].replace(/([^s])s$/i, '$1') : m[3];
+  return { n, label: `1 ${word} (${tidyCount(m[4] / n)} ${m[5]})` };
+}
+
+// The ways the amount of a logged food can be measured, and which one it is in now. A food from the list has all its portions
+// and grams, with the published numbers. Any other has its own portion, and grams if it says what it weighs.
+// size and of: how much one is, so the same amount can be said in another measure when "of" is the same.
+export function measuresOf(item, all) {
+  const known = all && findLogged(item, all);
+  if (known) {
+    const mixed = known.portions.some((p) => p.of); // a label with numbers per serving and per 100 g, which don't have to agree
+    return {
+      at: known.at, count: known.count,
+      units: known.portions.map((p) => ({
+        label: p.grams ? (p.unit === 'ml' ? 'Millilitres' : 'Grams') : p.label, small: p.grams ? p.unit ?? 'g' : null, first: p.first, weight: p.grams ? null : weightIn(p.label),
+        ...(!mixed ? { size: p.times, of: 'list' } : p.grams ? { size: 1, of: p.unit ?? 'g' } : weightIn(p.label) ?? { size: 1, of: p.label }),
+        say: (n) => portionText(p, n), make: (n) => ({ ...item, ...amountOf(known.food, p, n), portion: portionText(p, n) }),
+      })),
+    };
+  }
+  const a = amountOn(item);
+  const piece = !item.build && !item.items && onePiece(a.label);
+  const own = piece ? { count: tidyCount(a.count * piece.n), label: piece.label } : a;
+  const by = (n, count, portion) => (n === own.count && portion === undefined ? item : { ...item, ...scaled(item, n / count), portion });
+  const weight = !item.build && !item.items && !own.unit && weightIn(own.label);
+  const total = weight && Math.round(weight.size * own.count * 10) / 10;
+  return {
+    at: 0, count: own.count,
+    units: [
+      { label: own.unit === 'g' ? 'Grams' : own.unit === 'ml' ? 'Millilitres' : sayAmount(own, 1), small: own.unit ?? null, word: own.word && many(own.word), weight, unknown: own.unknown, ...(weight || { size: 1, of: 'own' }),
+        say: (n) => sayAmount(own, n), make: (n) => (n === own.count ? item : piece ? by(n, own.count, sayAmount(own, n)) : withAmount(item, n)) },
+      ...(weight ? [{ label: weight.of === 'g' ? 'Grams' : 'Millilitres', small: weight.of, size: 1, of: weight.of, say: (n) => `${n} ${weight.of}`, make: (n) => by(n, total, `${n} ${weight.of}`) }] : []),
+    ],
+  };
+}
+export { scaled };
