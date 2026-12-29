@@ -91,7 +91,7 @@ export const getSetting = async (key) => (await run('settings', 'readonly', (tx)
 export const putSetting = (key, value) => run('settings', 'readwrite', (tx) => { tx.objectStore('settings').put({ key, value }); });
 
 // Adds a backup to what is already here. Nothing is removed; if both have the same item, the newest one wins.
-export async function mergeBackup({ entries, meals, scanned, targets, leaveOut, days, weights, profile, plans, powder }) {
+export async function mergeBackup({ entries, meals, scanned, targets, leaveOut, days, weights, profile, plans, powder, cheat }) {
   const count = { added: 0, updated: 0 };
   await run(['entries', 'meals', 'scanned', 'days', 'weights', 'plans', 'settings'], 'readwrite', (tx) => {
     for (const [name, items] of [['entries', entries], ['meals', meals], ['scanned', scanned], ['days', days], ['weights', weights], ['plans', plans]]) {
@@ -119,6 +119,15 @@ export async function mergeBackup({ entries, meals, scanned, targets, leaveOut, 
         const here = req.result?.value;
         if (here && !(profile.updatedAt > here.updatedAt)) return;
         settings.put({ key: 'profile', value: { ...profile, settled: here?.settled > profile.settled ? here.settled : profile.settled } }); // days that are already saved stay as they are
+      };
+    }
+    // Cheat days, each date by itself.
+    if (Object.keys(cheat).length) {
+      const req = settings.get('cheat');
+      req.onsuccess = () => {
+        const both = { ...req.result?.value };
+        for (const [date, d] of Object.entries(cheat)) if (!both[date] || d.updatedAt > both[date].updatedAt) both[date] = d;
+        settings.put({ key: 'cheat', value: both });
       };
     }
     // What Suggest a meal leaves out. Never suggest keeps every word from both, so importing can't bring back something the owner avoids.
