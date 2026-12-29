@@ -91,7 +91,7 @@ export const getSetting = async (key) => (await run('settings', 'readonly', (tx)
 export const putSetting = (key, value) => run('settings', 'readwrite', (tx) => { tx.objectStore('settings').put({ key, value }); });
 
 // Adds a backup to what is already here. Nothing is removed; if both have the same item, the newest one wins.
-export async function mergeBackup({ entries, meals, scanned, targets, leaveOut, days, weights, profile, plans, powder, cheat }) {
+export async function mergeBackup({ entries, meals, scanned, targets, leaveOut, days, weights, profile, plans, powder, cheat, supplements, taken }) {
   const count = { added: 0, updated: 0 };
   await run(['entries', 'meals', 'scanned', 'days', 'weights', 'plans', 'settings'], 'readwrite', (tx) => {
     for (const [name, items] of [['entries', entries], ['meals', meals], ['scanned', scanned], ['days', days], ['weights', weights], ['plans', plans]]) {
@@ -128,6 +128,26 @@ export async function mergeBackup({ entries, meals, scanned, targets, leaveOut, 
         const both = { ...req.result?.value };
         for (const [date, d] of Object.entries(cheat)) if (!both[date] || d.updatedAt > both[date].updatedAt) both[date] = d;
         settings.put({ key: 'cheat', value: both });
+      };
+    }
+    // Supplements, each by itself, and each tick by itself.
+    if (supplements.length) {
+      const req = settings.get('supplements');
+      req.onsuccess = () => {
+        const both = new Map((req.result?.value ?? []).map((s) => [s.id, s]));
+        for (const s of supplements) if (!both.has(s.id) || s.updatedAt > both.get(s.id).updatedAt) both.set(s.id, s);
+        settings.put({ key: 'supplements', value: [...both.values()] });
+      };
+    }
+    if (Object.keys(taken).length) {
+      const req = settings.get('taken');
+      req.onsuccess = () => {
+        const both = { ...req.result?.value };
+        for (const [date, ticks] of Object.entries(taken)) {
+          both[date] = { ...both[date] };
+          for (const [id, t] of Object.entries(ticks)) if (!both[date][id] || t.updatedAt > both[date][id].updatedAt) both[date][id] = t;
+        }
+        settings.put({ key: 'taken', value: both });
       };
     }
     // What Suggest a meal leaves out. Never suggest keeps every word from both, so importing can't bring back something the owner avoids.

@@ -175,6 +175,99 @@ function cheatMessage(words, plans) {
 window.addEventListener('hashchange', () => document.querySelector('dialog.message')?.close());
 
 // What is left today and the meters, inside the coloured top. week: only on Today, and only with enough days in it.
+/* ---------- Supplements ---------- */
+
+// The setting "supplements" is the owner's list, [{ id, name, since, removed, updatedAt }], and "taken" is { date: { id: { on, updatedAt } } }.
+// They are only ticked off: nothing is added to the day's calories. A removed one stays in the list, so earlier days keep their ticks.
+const USUAL = ['Creatine', 'Vitamin D', 'Omega-3', 'Magnesium', 'Multivitamin', 'Zinc'];
+const isTaken = (taken, date, id) => taken?.[date]?.[id]?.on === true;
+const sameName = (a, b) => plain(a) === plain(b);
+const changeSupplements = (change) => inTurn(async () => {
+  const list = (await db.getSetting('supplements') ?? []).map((s) => ({ ...s }));
+  change(list);
+  await db.putSetting('supplements', list);
+});
+const addSupplement = (name) => changeSupplements((list) => {
+  const now = { name, since: dayKey(), updatedAt: Date.now() };
+  const gone = list.find((s) => s.removed && sameName(s.name, name)); // back again, with the ticks it had
+  if (gone) { delete gone.removed; Object.assign(gone, now, { since: gone.since }); return; }
+  const id = plain(name).slice(0, 60); // the same on every phone, so a backup doesn't bring it in twice
+  list.push({ id: id && !list.some((s) => s.id === id) ? id : crypto.randomUUID(), ...now });
+});
+function supplementTicks(all, taken, date) {
+  const list = (all ?? []).filter((s) => isTaken(taken, date, s.id) || (!s.removed && s.since <= date));
+  const change = (text) => h('a', { class: 'x', href: '#supplements' }, text);
+  if (!list.length) return date === dayKey() && h('div', { class: 'supplements' }, change('Add supplements to tick off'));
+  const done = h('span', { class: 'soft', 'aria-live': 'polite' });
+  const count = () => { done.textContent = `${buttons.filter((b) => b.getAttribute('aria-pressed') === 'true').length} of ${list.length} taken`; };
+  const buttons = list.map((s) => {
+    const button = h('button', { type: 'button', 'aria-pressed': String(isTaken(taken, date, s.id)), onclick: async () => {
+      const on = button.getAttribute('aria-pressed') !== 'true';
+      const show = (now) => { button.setAttribute('aria-pressed', String(now)); count(); };
+      show(on);
+      try {
+        await inTurn(async () => {
+          const now = await db.getSetting('taken') ?? {};
+          await db.putSetting('taken', { ...now, [date]: { ...now[date], [s.id]: { on, updatedAt: Date.now() } } });
+        });
+      } catch (err) { console.error(err); show(!on); toast('Not saved. Try again.'); }
+    } }, h('i', {}, icon('M5 12.5l4.5 4.5L19 7.5')), h('span', {}, s.name));
+    return button;
+  });
+  count();
+  return h('div', { class: 'supplements' }, h('div', { class: 'top' }, h('span', {}, h('b', {}, 'Supplements'), ' ', done), change('Edit')), h('div', { class: 'ticks', role: 'group', 'aria-label': 'Supplements' }, buttons));
+}
+async function supplementsScreen() {
+  const list = (await db.getSetting('supplements') ?? []).filter((s) => !s.removed);
+  const has = (name) => list.some((s) => sameName(s.name, name));
+  const failed = 'Not saved. Try again.';
+  const put = async (name) => { await addSupplement(name); dirty = false; await refresh(); toast(`Added ${name}`); };
+  const usual = USUAL.filter((name) => !list.some((s) => `${plain(s.name)} `.startsWith(`${plain(name)} `))); // "Omega-3, 2 capsules" is omega-3 too
+  const form = h('form', { novalidate: true, onsubmit: guard(async (event) => {
+    event.preventDefault();
+    clearErrors(form);
+    const name = form.elements.supplement.value.trim();
+    if (!plain(name)) return showError(form, 'supplement', 'Type a name, like creatine.');
+    if (has(name)) return showError(form, 'supplement', 'That is already on your list.');
+    await put(name);
+  }, failed) }, h('div', { class: 'addword' }, field('Add your own', 'supplement', '', null, { maxlength: 60, autocapitalize: 'sentences', enterkeyhint: 'done', placeholder: 'Like creatine, 5 g' }), h('button', { class: 'btn', type: 'submit' }, 'Add')));
+  const row = (s) => {
+    const li = h('li', {});
+    const plainRow = () => li.replaceChildren(h('span', { class: 'name' }, s.name),
+      h('button', { class: 'x', type: 'button', 'aria-label': `Rename ${s.name}`, onclick: () => { li.replaceChildren(rename()); li.querySelector('input').focus(); } }, 'Rename'),
+      h('button', { class: 'x', type: 'button', 'aria-label': `Remove ${s.name}`, onclick: guard(async () => {
+        await changeSupplements((all) => Object.assign(all.find((x) => x.id === s.id), { removed: true, updatedAt: Date.now() }));
+        await refresh();
+        toast(`Removed ${s.name}`, { label: 'Undo', run: guard(async () => {
+          await changeSupplements((all) => { const one = all.find((x) => x.id === s.id); delete one.removed; one.updatedAt = Date.now(); });
+          if (!dirty) refresh();
+        }, 'Could not bring it back.') });
+      }, failed) }, 'Remove'));
+    const rename = () => {
+      const box = h('form', { novalidate: true, onsubmit: guard(async (event) => {
+        event.preventDefault();
+        clearErrors(box);
+        const name = box.elements.rename.value.trim();
+        if (!plain(name)) return showError(box, 'rename', 'Type a name, like creatine.');
+        if (list.some((x) => x !== s && sameName(x.name, name))) return showError(box, 'rename', 'That is already on your list.');
+        await changeSupplements((all) => Object.assign(all.find((x) => x.id === s.id), { name, updatedAt: Date.now() }));
+        dirty = false;
+        await refresh();
+      }, failed) }, h('div', { class: 'addword' }, field('New name', 'rename', s.name, null, { maxlength: 60, autocapitalize: 'sentences', enterkeyhint: 'done' }), h('button', { class: 'btn', type: 'submit' }, 'Save')));
+      return box;
+    };
+    plainRow();
+    return li;
+  };
+  return [
+    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Your Supplements'), h('p', { class: 'soft' }, 'They show on Today, to tick off each day.')),
+    list.length > 0 && h('ul', { class: 'words mine' }, list.map(row)),
+    usual.length > 0 && h('div', { class: 'field usual' }, h('span', {}, 'Tap to add'), h('div', { class: 'pick' }, usual.map((name) => h('button', { type: 'button', 'aria-label': `Add ${name}`, onclick: guard(() => put(name), failed) }, name)))),
+    form,
+    h('p', { class: 'empty soft' }, 'Ticking one off doesn’t add calories. If yours has some that matter, like a protein shake, log it as a food too.'),
+  ];
+}
+
 // On a cheat day it only says what was eaten, so nothing is left or over.
 function summary(total, wanted, week, cheat) {
   const targets = cheat ? null : wanted;
@@ -544,7 +637,7 @@ document.addEventListener('touchcancel', endSwipe);
 async function dayScreen(date) {
   const isToday = date === dayKey();
   const ahead = date > dayKey();
-  const [entries, plan, planned, next, counts, week, cheats] = await Promise.all([db.entriesOn(date), planOn(date), (isToday || ahead) && db.getPlan(date), isToday && db.getPlan(tomorrow()), db.getSetting('mealCounts'), isToday && lastWeek(), db.getSetting('cheat')]);
+  const [entries, plan, planned, next, counts, week, cheats, supplements, taken] = await Promise.all([db.entriesOn(date), planOn(date), (isToday || ahead) && db.getPlan(date), isToday && db.getPlan(tomorrow()), db.getSetting('mealCounts'), isToday && lastWeek(), db.getSetting('cheat'), db.getSetting('supplements'), db.getSetting('taken')]);
   const cheat = isCheat(cheats, date);
   const { targets, profile } = plan;
   const weight = isToday && profile && await weightTrend();
@@ -563,6 +656,7 @@ async function dayScreen(date) {
     weight && !waiting && (weight.trend.state === 'suggest' || weight.farOff) && h('p', { class: 'note' }, 'Your weight trend suggests changing your targets. Nothing changes unless you say so. ', h('a', { href: '#weight' }, 'Have a look')),
     !hasTargets && h('p', { class: 'note' }, 'Set your daily targets to see how much you have left. ', h('a', { href: '#settings' }, 'Set targets')),
     hasTargets && !targets.calories && h('p', { class: 'note' }, 'Your calorie bar is missing because no calorie target is saved. Check your grams in Settings, then tap Save targets. ', h('a', { href: '#settings' }, 'Open Settings')),
+    !ahead && supplementTicks(supplements, taken, date),
     !entries.length && h('p', { class: 'empty soft' }, isToday ? 'Nothing logged yet today. Tap + to add a food.' : ahead ? 'Nothing logged for this day yet.' : 'Nothing logged on this day.'),
     dayParts(entries, date, counts?.[date]),
     entries.length > 0 && h('p', { class: 'empty soft' }, 'Tap a food to change it. Slide it left to delete it. Drag it by the dots to move it to another meal.'),
@@ -2724,6 +2818,7 @@ async function settingsScreen() {
       h('div', { class: 'never' }, never, groupButtons, words,
         h('p', { class: 'soft' }, 'Hides any meal with that word in its name or ingredients.'),
         h('p', { class: 'note' }, 'This is for foods you don’t like. Don’t rely on it for allergies: restaurants don’t list everything that is in an item.'))),
+    h('section', {}, h('h2', {}, 'Supplements'), h('a', { class: 'open', href: '#supplements' }, 'Your supplements')),
     h('section', {}, h('h2', {}, 'Meal plans'), h('a', { class: 'open', href: `#dayplan/${dayKey()}` }, 'Plan my meals'), h('a', { class: 'open', href: '#powder' }, 'Your protein powder')),
     h('section', {}, h('h2', {}, 'Backup'),
       h('p', {}, 'Your food, saved meals, scanned foods, targets, weight, meal plans and choices for meal ideas are only on this phone. Export a backup now and then, and keep the file somewhere safe.'),
@@ -2746,8 +2841,8 @@ const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platfor
 
 async function exportBackup() {
   const profile = await inTurn(settle);
-  const [entries, meals, scanned, targets, leaveOut, days, weights, plans, powder, cheat] = await Promise.all([db.allEntries(), db.allMeals(), db.allScanned(), db.getSetting('targets'), db.getSetting('leaveOut'), db.allDays(), db.allWeights(), db.allPlans(), db.getSetting('powder'), db.getSetting('cheat')]);
-  const data = { app: APP, format: 11, exportedAt: new Date().toISOString(), targets: targets ?? null, leaveOut: leaveOut ?? null, profile: profile ?? null, entries, meals, scanned, days, weights, plans, powder: powder ?? null, cheat: cheat ?? null };
+  const [entries, meals, scanned, targets, leaveOut, days, weights, plans, powder, cheat, supplements, taken] = await Promise.all([db.allEntries(), db.allMeals(), db.allScanned(), db.getSetting('targets'), db.getSetting('leaveOut'), db.allDays(), db.allWeights(), db.allPlans(), db.getSetting('powder'), db.getSetting('cheat'), db.getSetting('supplements'), db.getSetting('taken')]);
+  const data = { app: APP, format: 12, exportedAt: new Date().toISOString(), targets: targets ?? null, leaveOut: leaveOut ?? null, profile: profile ?? null, entries, meals, scanned, days, weights, plans, powder: powder ?? null, cheat: cheat ?? null, supplements: supplements ?? null, taken: taken ?? null };
   const file = new File([JSON.stringify(data, null, 2)], `calorie-backup-${dayKey()}.json`, { type: 'application/json' });
   let shared = false;
   // iPhone Home Screen apps save files most reliably from the share sheet ("Save to Files").
@@ -2795,6 +2890,10 @@ function cleanMeal(m) {
 }
 // One word or phrase for Never suggest. "Egg" and "eggs" both mean the Eggs button.
 const cleanWord = (w) => { const t = cleanText(w, 40)?.toLowerCase(); return t && plain(t).trim() ? groupOf(t) ?? t : null; };
+const cleanSupplements = (list) => (Array.isArray(list) ? list : []).filter((s) => cleanText(s?.id, 60) && cleanText(s.name, 60))
+  .map((s) => ({ id: cleanText(s.id, 60), name: cleanText(s.name, 60), since: isDay(s.since) ? s.since : dayKey(), ...(s.removed === true && { removed: true }), updatedAt: cleanTime(s.updatedAt) }));
+const cleanTaken = (t) => Object.fromEntries(Object.entries(t && typeof t === 'object' ? t : {}).filter(([date, d]) => isDay(date) && d && typeof d === 'object')
+  .map(([date, d]) => [date, Object.fromEntries(Object.entries(d).filter(([id, x]) => id.length <= 60 && typeof x?.on === 'boolean').map(([id, x]) => [id, { on: x.on, updatedAt: cleanTime(x.updatedAt) }]))]));
 const cleanCheat = (c) => Object.fromEntries(Object.entries(c && typeof c === 'object' ? c : {}).filter(([date, d]) => isDay(date) && typeof d?.on === 'boolean').map(([date, d]) => [date, { on: d.on, updatedAt: cleanTime(d.updatedAt) }]));
 function cleanLeaveOut(l) {
   if (!l || typeof l !== 'object') return null;
@@ -2886,7 +2985,7 @@ async function importBackup(file) {
   if (data?.app !== APP || !Array.isArray(data.entries)) {
     return toast('That isn’t a Calorie Tracker backup. Nothing was changed.');
   }
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].includes(data.format)) return toast('That backup is from a newer version. Go online, reopen the app, then try again.');
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].includes(data.format)) return toast('That backup is from a newer version. Go online, reopen the app, then try again.');
   const entries = data.entries.map(cleanEntry).filter(Boolean);
   const givenMeals = Array.isArray(data.meals) ? data.meals : []; // backups from version 1 have none
   const meals = givenMeals.map(cleanMeal).filter(Boolean);
@@ -2901,7 +3000,7 @@ async function importBackup(file) {
   const targets = t && typeof t === 'object'
     ? { ...Object.fromEntries(['calories', 'protein', 'carbs', 'fat'].map((k) => [k, cleanNumber(t[k])])), updatedAt: cleanTime(t.updatedAt) }
     : null;
-  const { added, updated } = await db.mergeBackup({ entries, meals, scanned, targets, leaveOut: cleanLeaveOut(data.leaveOut), days, weights, plans, powder: cleanPowder(data.powder), profile: cleanProfile(data.profile), cheat: cleanCheat(data.cheat) }); // leaveOut is new in format 4, cheat in 11
+  const { added, updated } = await db.mergeBackup({ entries, meals, scanned, targets, leaveOut: cleanLeaveOut(data.leaveOut), days, weights, plans, powder: cleanPowder(data.powder), profile: cleanProfile(data.profile), cheat: cleanCheat(data.cheat), supplements: cleanSupplements(data.supplements), taken: cleanTaken(data.taken) }); // leaveOut is new in format 4, cheat in 11, supplements in 12
   const skipped = data.entries.length - entries.length + givenMeals.length - meals.length + givenScanned.length - scanned.length + givenDays.length - days.length + givenWeights.length - weights.length + givenPlans.length - plans.length;
   dirty = false;
   await refresh();
@@ -2961,6 +3060,7 @@ async function draw() {
       page = arg < dayKey() ? await dayScreen(arg) : route === 'swap' ? await swapScreen(arg, Number(arg2)) : route === 'planned' ? await plannedScreen(arg, Number(arg2)) : await dayPlanScreen(arg);
       up = route === 'dayplan' ? (/^#(plan\/|day\/|week$|settings$)/.test(previous) ? previous : '#today') : route === 'planned' && ['#today', '', `#day/${arg}`].includes(previous) ? dayHref(arg) : `#dayplan/${arg}`;
     }
+    else if (route === 'supplements') { const from = /^#(settings$|day\/)/.test(previous) ? previous : '#today'; tab = from === '#settings' ? 'settings' : from === '#today' ? 'today' : dayTab(from.slice(5)); page = await supplementsScreen(); up = from; }
     else if (route === 'powder') { tab = 'settings'; page = await powderScreen(); up = /^#dayplan\//.test(previous) ? previous : '#settings'; }
     else if (route === 'profile') { tab = 'settings'; page = await profileScreen(); up = /^#plan\//.test(previous) ? previous : '#settings'; }
     else if (route === 'week') { tab = 'settings'; page = await weekScreen(arg); up = arg ? '#week' : /^#plan\//.test(previous) ? previous : '#settings'; }
