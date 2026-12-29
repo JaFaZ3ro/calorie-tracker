@@ -197,7 +197,8 @@ async function weekAverages(t) {
   await check('the 7-day average: the sums', async () => {
     const sums = (days) => page.evaluate(async (d) => (await import('./js/targets.js')).averageWeek(d), days); const d = (n, calories, more) => ({ eaten: n == null ? null : { calories: n, protein: 100, carbs: 200, fat: 50 }, targets: { calories, protein: 150, carbs: 300, fat: 66, ...more } });
     let w = await sums([d(2500, 2400), d(2700, 2600), d(null, 9000), d(2500, 2400), d(2700, 2600)]); assert.deepEqual([w.count, w.eaten.calories, w.target.calories, w.diff, w.high, w.eaten.protein], [4, 2600, 2500, 100, true, 100]); // the day without food counts on neither side
-    w = await sums([d(2499, 2400), d(2499, 2400), d(2499, 2400), d(2499, 2400)]); assert.deepEqual([w.diff, w.high], [99, false]);
+    w = await sums([d(2499, 2400), d(2499, 2400), d(2499, 2400), d(2499, 2400)]); assert.deepEqual([w.diff, w.high, w.low], [99, false, false]);
+    for (const [n, low] of [[2101, false], [2100, true]]) { w = await sums([d(n, 2400), d(n, 2400), d(n, 2400), d(n, 2400)]); assert.deepEqual([w.low, w.high], [low, false]); }
     assert.deepEqual(await sums([d(2500, 2400), d(2500, 2400), d(2500, 2400), d(null, 2400)]), { count: 3 }); assert.deepEqual(await sums([d(2500, null), d(1, 0)]), { count: 0 });
     assert.equal((await sums([d(2500, 2400, { fat: null }), d(2500, 2400), d(2500, 2400), d(2500, 2400)])).target.fat, null);
   });
@@ -207,9 +208,10 @@ async function weekAverages(t) {
     await shot('140-week-today'); await page.locator('.weekly').click(); await h1('History'); await has('Target 2,400'); assert.equal(await page.locator('.weekbars a').count(), 7); assert.equal(await page.locator('.weekbars .past').count(), 3); assert.equal(await page.locator('.weekbars .none').count(), 1); await has('so it doesn’t count'); await t.noSideways(); await t.noCuts('Week chart'); await shot('141-week-history');
     await page.locator('.weekbars a').last().click(); await h1('Yesterday'); assert.equal(await page.locator('.weekly').count(), 0); await page.locator('.back').click(); await h1('History');
   });
-  await check('green when under or close, and it fits on a small phone', async () => {
-    await load([2450, 2450, 2450, 2450]); await tab('Today'); await page.locator('.weekly').waitFor(); assert.equal(await tag.innerText(), '+50'); assert(!await high());
-    await load([2000, 2000, 2000, 2000]); await tab('Today'); await page.locator('.weekly').waitFor(); assert.equal(await tag.innerText(), '−400'); assert(!await high()); await shot('142-week-under');
+  await check('green when close or a little under, amber when far under, and it fits on a small phone', async () => {
+    await load([2450, 2450, 2450, 2450]); await tab('Today'); await page.locator('.weekly').waitFor(); assert.equal(await tag.innerText(), '+50'); assert.equal(await tag.getAttribute('class'), 'tag');
+    await load([2200, 2200, 2200, 2200]); await tab('Today'); await page.locator('.weekly').waitFor(); assert.equal(await tag.innerText(), '−200'); assert.equal(await tag.getAttribute('class'), 'tag'); await shot('142-week-close');
+    await load([2000, 2000, 2000, 2000]); await tab('Today'); await page.locator('.weekly').waitFor(); assert.equal(await tag.innerText(), '−400'); assert.equal(await tag.getAttribute('class'), 'tag low'); await shot('142-week-under');
     await page.setViewportSize({ width: 320, height: 568 }); await t.noSideways(); await t.noCuts('Average small'); const [a, b] = [await page.locator('.big').boundingBox(), await page.locator('.leftside').boundingBox()]; assert(Math.abs(b.y - a.y) < 12); await shot('143-week-small');
     await tab('History'); await t.noSideways(); await t.noCuts('Week chart small'); { const [a, b] = [await page.locator('.big').boundingBox(), await page.locator('.leftside').boundingBox()]; assert(b.y < a.y + a.height); } await shot('144-week-history-small'); await page.setViewportSize({ width: 393, height: 727 });
   });
@@ -1130,7 +1132,7 @@ async function look(t) {
     const contrast = () => page.evaluate(() => {
       const probe = document.createElement('i'); document.body.append(probe);
       const light = (v) => { probe.style.color = `var(--${v})`; const c = document.createElement('canvas').getContext('2d'); c.fillStyle = getComputedStyle(probe).color; c.fillRect(0, 0, 1, 1); const [r, g, b] = [...c.getImageData(0, 0, 1, 1).data].slice(0, 3).map((n) => n / 255).map((n) => (n <= 0.04045 ? n / 12.92 : ((n + 0.055) / 1.055) ** 2.4)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
-      const need = [['on-top', 'top', 4.5], ['on-top-soft', 'top', 4.5], ['pop', 'top', 3], ['on-pop', 'pop', 4.5], ['ink', 'page', 7], ['soft', 'page', 4.5], ['soft', 'tint', 4.5], ['faint', 'page', 4.5], ['link', 'page', 4.5], ['link', 'tint', 4.5], ['edge', 'page', 3], ['bad', 'page', 4.5], ['good', 'good-tint', 4.5], ['high', 'high-tint', 4.5], ['good-tint', 'top', 3], ['high-tint', 'top', 3]];
+      const need = [['on-top', 'top', 4.5], ['on-top-soft', 'top', 4.5], ['pop', 'top', 3], ['on-pop', 'pop', 4.5], ['ink', 'page', 7], ['soft', 'page', 4.5], ['soft', 'tint', 4.5], ['faint', 'page', 4.5], ['link', 'page', 4.5], ['link', 'tint', 4.5], ['edge', 'page', 3], ['bad', 'page', 4.5], ['good', 'good-tint', 4.5], ['high', 'high-tint', 4.5], ['good-tint', 'top', 3], ['high-tint', 'top', 3], ['low', 'low-tint', 4.5], ['low-tint', 'top', 3]];
       const low = need.filter(([a, b, min]) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05) < min; }).map((n) => n.join(' '));
       probe.remove(); return low;
     });
