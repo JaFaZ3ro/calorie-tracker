@@ -7,7 +7,7 @@ import {
 import { readAmount, sayAmount, amountOn, withAmount, findLogged, loggedName, tidyCount } from './amounts.js';
 import { PLACES, GROUPS, groupOf, mealAt, CALORIE_RANGE, startCalories, aimFor, findIdeas, countHidden, homeItems, amountText, loadHomeMeals } from './suggest.js';
 import { COUNTS, POWDER, powderItem, totalOf, shapeOf, shareOf, planDay, refit, othersFor, isAvoided } from './plan.js';
-import { PRESETS, GOALS, STEPS, PER_KG, LIMITS, ageOn, calculate, sessionBurn, finish, weekAverage, calibrate, isFarOff } from './targets.js';
+import { PRESETS, GOALS, STEPS, PER_KG, LIMITS, ageOn, calculate, sessionBurn, finish, weekAverage, calibrate, isFarOff, averageWeek, WEEK_NEEDS } from './targets.js';
 import { tidyCode, typedCode, startCamera, stopCamera, askOpenFoodFacts, isComplete, labelStart, fromLabel, scannedPortions } from './barcode.js';
 
 const APP = 'calorie-tracker';
@@ -111,15 +111,31 @@ const dayBar = (eaten, goal) => {
   return h('div', { class: 'bar daybar', 'aria-hidden': 'true' }, part('eaten', Math.min(eaten, goal)), part('over', eaten - goal)); // the numbers beside it say the same
 };
 
-// What is left today and the meters, inside the coloured top.
-function summary(total, targets) {
+// The last 7 finished days, oldest first. Today isn't in it: until dinner it would only pull the average down.
+async function lastWeek() {
+  const days = await Promise.all([7, 6, 5, 4, 3, 2, 1].map(async (n) => {
+    const date = shiftDay(dayKey(), -n);
+    const [entries, { targets }] = await Promise.all([db.entriesOn(date), planOn(date)]);
+    return { date, eaten: entries.length ? totalsOf(entries) : null, targets };
+  }));
+  return { days, ...averageWeek(days) };
+}
+// How far the average is from its target: red when it is well over, green when it is under or close. The + or − says the same without the colour.
+const offTag = ({ diff, high }) => h('span', { class: high ? 'tag high' : 'tag' }, diff ? signed(diff) : '±0');
+const offWords = ({ diff }) => (diff ? `${whole(Math.abs(diff))} ${diff > 0 ? 'over' : 'under'} your average target` : 'exactly your average target');
+
+// What is left today and the meters, inside the coloured top. week: only on Today, and only with enough days in it.
+function summary(total, targets, week) {
   const goal = targets?.calories;
   const left = goal ? Math.round(goal) - Math.round(total.calories) : null;
   return h('div', { class: 'left' },
     h('div', { class: 'leftrow' },
       h('div', {}, h('p', { class: 'big' }, whole(goal ? Math.abs(left) : total.calories)),
         h('p', { class: 'bigword' }, !goal ? 'calories' : left < 0 ? 'calories over' : 'calories left')),
-      goal > 0 && h('p', { class: 'soft' }, `${whole(total.calories)} of ${whole(goal)} eaten`)),
+      h('div', { class: 'leftside' },
+        goal > 0 && week?.eaten && h('a', { class: 'weekly', href: '#history', 'aria-label': `7-day average: ${whole(week.eaten.calories)} calories, ${offWords(week)}. Open History` },
+          h('span', { class: 'soft' }, '7-day average'), h('span', {}, h('b', {}, whole(week.eaten.calories)), offTag(week))),
+        goal > 0 && h('p', { class: 'soft' }, `${whole(total.calories)} of ${whole(goal)} eaten`))),
     goal > 0 && dayBar(total.calories, goal),
     h('div', { class: 'macros' }, MACROS.map(([key, label]) => {
       const t = targets?.[key];
@@ -476,7 +492,7 @@ document.addEventListener('touchcancel', endSwipe);
 async function dayScreen(date) {
   const isToday = date === dayKey();
   const ahead = date > dayKey();
-  const [entries, plan, planned, next, counts] = await Promise.all([db.entriesOn(date), planOn(date), (isToday || ahead) && db.getPlan(date), isToday && db.getPlan(tomorrow()), db.getSetting('mealCounts')]);
+  const [entries, plan, planned, next, counts, week] = await Promise.all([db.entriesOn(date), planOn(date), (isToday || ahead) && db.getPlan(date), isToday && db.getPlan(tomorrow()), db.getSetting('mealCounts'), isToday && lastWeek()]);
   const { targets, profile } = plan;
   const weight = isToday && profile && await weightTrend();
   const weighed = weight && weight.weights.find((w) => w.date === date);
@@ -486,7 +502,7 @@ async function dayScreen(date) {
   const hasTargets = targets && ['calories', 'protein', 'carbs', 'fat'].some((k) => targets[k]);
   const page = [
     h('div', { class: 'head', 'data-day': date }, h('h1', { tabindex: -1 }, near ? dayLabel(date) : WEEKDAYS[toDate(date).getDay()]), datePicker(date),
-      summary(total, targets),
+      summary(total, targets, week),
       plan.calc && h('a', { class: 'daytype', href: `#plan/${date}` }, h('span', {}, h('b', {}, dayTitle(plan.sessions)), ownText(plan.own) && h('small', {}, ownText(plan.own))), h('span', {}, 'Change'))),
     installNote(),
     plan.short > 0 && h('p', { class: 'note' }, shortText(plan)),
@@ -2393,8 +2409,36 @@ async function restaurantsScreen(where = 'meal') {
 
 /* ---------- History ---------- */
 
+// The week at the top of History: a bar for each day, with a line at that day's own target.
+function weekChart(week) {
+  const { days, count, eaten, target } = week;
+  if (!eaten) {
+    return days.some((d) => d.targets?.calories > 0) && h('p', { class: 'soft' }, `Your 7-day average shows here once ${WEEK_NEEDS} of the last 7 days have food. ${count ? `${count} so far` : 'None so far'}, not counting today.`);
+  }
+  const most = Math.max(...days.flatMap((d) => [d.eaten?.calories ?? 0, d.targets?.calories ?? 0]));
+  const share = (n) => `${n / most * 100}%`;
+  const missing = days.filter((d) => !d.eaten).map((d) => WEEKDAYS[toDate(d.date).getDay()]);
+  return h('div', { class: 'left' },
+    h('div', { class: 'leftrow' },
+      h('div', {}, h('p', { class: 'big' }, whole(eaten.calories)), h('p', { class: 'bigword' }, 'calories a day')),
+      h('div', { class: 'leftside' }, h('p', {}, offTag(week)), h('p', { class: 'soft' }, `Target ${whole(target.calories)}`))),
+    h('div', { class: 'weekbars' }, days.map((d) => {
+      const goal = d.targets?.calories ?? 0;
+      const n = d.eaten?.calories ?? 0;
+      const name = WEEKDAYS[toDate(d.date).getDay()];
+      return h('a', { href: `#day/${d.date}`, 'aria-label': `${name}: ${d.eaten ? `${whole(n)}${goal ? ` of ${whole(goal)}` : ''} calories` : 'nothing logged'}` },
+        h('span', { class: d.eaten ? 'col' : 'col none' },
+          n > 0 && h('i', { style: `height:${share(goal ? Math.min(n, goal) : n)}` }),
+          goal > 0 && n > goal && h('i', { class: 'past', style: `bottom:${share(goal)};height:${share(n - goal)}` }),
+          goal > 0 && h('u', { style: `bottom:${share(goal)}` })),
+        name.slice(0, 2));
+    })),
+    h('div', { class: 'macros' }, MACROS.map(([k, label]) => h('div', {}, label, h('div', {}, h('b', {}, whole(eaten[k])), h('span', {}, target[k] ? ` / ${whole(target[k])} g` : ' g'))))),
+    h('p', { class: 'soft weeknote' }, `Averages of the last 7 days, without today. Each line is that day’s target.${missing.length ? ` Nothing logged on ${listed(missing)}, so ${missing.length > 1 ? 'they don’t' : 'it doesn’t'} count.` : ''}`));
+}
+
 async function historyScreen() {
-  const [entries, targets, profile, kept] = await Promise.all([db.allEntries(), db.getSetting('targets'), inTurn(settle), db.allDays()]);
+  const [entries, targets, profile, kept, week] = await Promise.all([db.allEntries(), db.getSetting('targets'), inTurn(settle), db.allDays(), lastWeek()]);
   const plans = new Map(kept.map((d) => [d.date, d]));
   const days = new Map();
   for (const e of entries) days.set(e.date, [...(days.get(e.date) ?? []), e]);
@@ -2402,8 +2446,8 @@ async function historyScreen() {
   const biggest = Math.max(0, ...sorted.map((d) => d.total.calories));
   // Each day against its own target. With no target, bars compare with the biggest day.
   const goalOn = (date) => (profile && date >= dayKey() ? dayFrom(profile, date, plans.get(date)) : plans.get(date))?.targets.calories || targets?.calories || biggest;
-  const page = [h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'History'),
-    sorted.length > 0 && h('p', { class: 'soft' }, `${profile ? 'Each bar fills up at that day’s target. ' : targets?.calories ? `Each bar fills up at ${whole(targets.calories)} calories. ` : ''}Tap a day to see its foods.`))];
+  const page = [h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'History'), sorted.length > 0 && weekChart(week)),
+    sorted.length > 0 && h('p', { class: 'soft plainweight' }, `${profile ? 'Each bar fills up at that day’s target. ' : targets?.calories ? `Each bar fills up at ${whole(targets.calories)} calories. ` : ''}Tap a day to see its foods.`)];
   if (!sorted.length) {
     page.push(h('p', { class: 'empty soft' }, 'No days yet. Each day you log food will show up here.'), h('a', { class: 'btn main', href: '#add' }, 'Add food'));
   }

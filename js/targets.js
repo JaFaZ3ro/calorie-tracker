@@ -62,6 +62,21 @@ export function finish(base, own = {}) {
   return { targets: { calories, protein, carbs: Math.max(0, carbs), fat }, short: carbs < 0 ? Math.round(-room) : 0 };
 }
 
+/* ---------- The last 7 days ---------- */
+
+export const WEEK_NEEDS = 4; // days with food, before there is an average
+const BUFFER = 100; // this many calories or more over the target is too much; the weight trend uses the same
+// days: { eaten: totals, or null if nothing was logged, targets }. Only days with both count, so the average and its target are about the same days.
+export function averageWeek(days) {
+  const counted = days.filter((d) => d.eaten && d.targets?.calories > 0);
+  if (counted.length < WEEK_NEEDS) return { count: counted.length };
+  const average = (of) => counted.reduce((sum, d) => sum + of(d), 0) / counted.length;
+  const all = (of) => Object.fromEntries(['calories', 'protein', 'carbs', 'fat'].map((k) => [k, counted.every((d) => of(d)[k] != null) ? average((d) => of(d)[k]) : null]));
+  const [eaten, target] = [all((d) => d.eaten), all((d) => d.targets)];
+  const diff = Math.round(eaten.calories) - Math.round(target.calories);
+  return { count: counted.length, eaten, target, diff, high: diff >= BUFFER };
+}
+
 /* ---------- Weight ---------- */
 
 // The average of the weigh-ins in the 7 days up to a date
