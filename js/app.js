@@ -177,8 +177,8 @@ window.addEventListener('hashchange', () => document.querySelector('dialog.messa
 // What is left today and the meters, inside the coloured top. week: only on Today, and only with enough days in it.
 /* ---------- Supplements ---------- */
 
-// The setting "supplements" is the owner's list, [{ id, name, since, removed, updatedAt }], and "taken" is { date: { id: { on, updatedAt } } }.
-// They are only ticked off: nothing is added to the day's calories. A removed one stays in the list, so earlier days keep their ticks.
+// The setting "supplements" is the owner's list, [{ id, name, removed, updatedAt }], and "taken" is { date: { id: { on, updatedAt } } }.
+// The list is for every day, past and coming; what was taken is for each day by itself. They are only ticked off: nothing is added to the day's calories. A removed one stays in the list, so earlier days keep their ticks.
 const USUAL = ['Creatine', 'Vitamin D', 'Omega-3', 'Magnesium', 'Multivitamin', 'Zinc'];
 const isTaken = (taken, date, id) => taken?.[date]?.[id]?.on === true;
 const sameName = (a, b) => plain(a) === plain(b);
@@ -188,16 +188,17 @@ const changeSupplements = (change) => inTurn(async () => {
   await db.putSetting('supplements', list);
 });
 const addSupplement = (name) => changeSupplements((list) => {
-  const now = { name, since: dayKey(), updatedAt: Date.now() };
+  const now = { name, updatedAt: Date.now() };
   const gone = list.find((s) => s.removed && sameName(s.name, name)); // back again, with the ticks it had
-  if (gone) { delete gone.removed; Object.assign(gone, now, { since: gone.since }); return; }
+  if (gone) { delete gone.removed; Object.assign(gone, now); return; }
   const id = plain(name).slice(0, 60); // the same on every phone, so a backup doesn't bring it in twice
   list.push({ id: id && !list.some((s) => s.id === id) ? id : crypto.randomUUID(), ...now });
 });
-function supplementTicks(all, taken, date) {
-  const list = (all ?? []).filter((s) => isTaken(taken, date, s.id) || (!s.removed && s.since <= date));
+// Folded it is one line of switches without names. The arrow unfolds the names, two beside each other, and that is remembered on this phone.
+function supplementTicks(all, taken, date, open) {
+  const list = (all ?? []).filter((s) => !s.removed || isTaken(taken, date, s.id));
   const change = (text) => h('a', { href: '#supplements', 'aria-label': text === 'Edit' && 'Edit supplements' }, text);
-  if (!list.length) return date === dayKey() && h('div', { class: 'supplements' }, change('Add supplements'));
+  if (!list.length) return date === dayKey() && h('div', { class: 'supplements unfolded' }, change('Add supplements'));
   const done = h('span', { class: 'sr', 'aria-live': 'polite' });
   const count = () => { done.textContent = `${buttons.filter((b) => b.getAttribute('aria-checked') === 'true').length} of ${list.length} taken`; };
   const buttons = list.map((s) => {
@@ -215,7 +216,14 @@ function supplementTicks(all, taken, date) {
     return button;
   });
   count();
-  return h('div', { class: 'supplements', role: 'group', 'aria-label': 'Supplements' }, h('div', {}, buttons), change('Edit'), done);
+  const fold = h('button', { class: 'unfold', type: 'button', 'aria-label': 'Names of the supplements', 'aria-expanded': String(open), onclick: guard(async () => {
+    open = !open;
+    box.classList.toggle('unfolded', open);
+    fold.setAttribute('aria-expanded', String(open));
+    await db.putSetting('supplementsOpen', open);
+  }, 'Not saved. Try again.') }, icon('M6 9.5l6 6 6-6'));
+  const box = h('div', { class: `supplements${open ? ' unfolded' : ''}`, role: 'group', 'aria-label': 'Supplements' }, h('div', { class: 'switches' }, buttons), h('div', { class: 'side' }, fold, change('Edit')), done);
+  return box;
 }
 async function supplementsScreen() {
   const list = (await db.getSetting('supplements') ?? []).filter((s) => !s.removed);
@@ -260,11 +268,11 @@ async function supplementsScreen() {
     return li;
   };
   return [
-    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Your Supplements'), h('p', { class: 'soft' }, 'They show on Today, to tick off each day.')),
+    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Your Supplements'), h('p', { class: 'soft' }, 'They show on every day, to switch on when you’ve taken them.')),
     list.length > 0 && h('ul', { class: 'words mine' }, list.map(row)),
     usual.length > 0 && h('div', { class: 'field usual' }, h('span', {}, 'Tap to add'), h('div', { class: 'pick' }, usual.map((name) => h('button', { type: 'button', 'aria-label': `Add ${name}`, onclick: guard(() => put(name), failed) }, name)))),
     form,
-    h('p', { class: 'empty soft' }, 'Ticking one off doesn’t add calories. If yours has some that matter, like a protein shake, log it as a food too.'),
+    h('p', { class: 'empty soft' }, 'Switching one on doesn’t add calories. If yours has some that matter, like a protein shake, log it as a food too.'),
   ];
 }
 
@@ -637,7 +645,7 @@ document.addEventListener('touchcancel', endSwipe);
 async function dayScreen(date) {
   const isToday = date === dayKey();
   const ahead = date > dayKey();
-  const [entries, plan, planned, next, counts, week, cheats, supplements, taken] = await Promise.all([db.entriesOn(date), planOn(date), (isToday || ahead) && db.getPlan(date), isToday && db.getPlan(tomorrow()), db.getSetting('mealCounts'), isToday && lastWeek(), db.getSetting('cheat'), db.getSetting('supplements'), db.getSetting('taken')]);
+  const [entries, plan, planned, next, counts, week, cheats, supplements, taken, unfolded] = await Promise.all([db.entriesOn(date), planOn(date), (isToday || ahead) && db.getPlan(date), isToday && db.getPlan(tomorrow()), db.getSetting('mealCounts'), isToday && lastWeek(), db.getSetting('cheat'), db.getSetting('supplements'), db.getSetting('taken'), db.getSetting('supplementsOpen')]);
   const cheat = isCheat(cheats, date);
   const { targets, profile } = plan;
   const weight = isToday && profile && await weightTrend();
@@ -656,7 +664,7 @@ async function dayScreen(date) {
     weight && !waiting && (weight.trend.state === 'suggest' || weight.farOff) && h('p', { class: 'note' }, 'Your weight trend suggests changing your targets. Nothing changes unless you say so. ', h('a', { href: '#weight' }, 'Have a look')),
     !hasTargets && h('p', { class: 'note' }, 'Set your daily targets to see how much you have left. ', h('a', { href: '#settings' }, 'Set targets')),
     hasTargets && !targets.calories && h('p', { class: 'note' }, 'Your calorie bar is missing because no calorie target is saved. Check your grams in Settings, then tap Save targets. ', h('a', { href: '#settings' }, 'Open Settings')),
-    !ahead && supplementTicks(supplements, taken, date),
+    supplementTicks(supplements, taken, date, unfolded === true),
     !entries.length && h('p', { class: 'empty soft' }, isToday ? 'Nothing logged yet today. Tap + to add a food.' : ahead ? 'Nothing logged for this day yet.' : 'Nothing logged on this day.'),
     dayParts(entries, date, counts?.[date]),
     entries.length > 0 && h('p', { class: 'empty soft' }, 'Tap a food to change it. Slide it left to delete it. Drag it by the dots to move it to another meal.'),
@@ -2891,7 +2899,7 @@ function cleanMeal(m) {
 // One word or phrase for Never suggest. "Egg" and "eggs" both mean the Eggs button.
 const cleanWord = (w) => { const t = cleanText(w, 40)?.toLowerCase(); return t && plain(t).trim() ? groupOf(t) ?? t : null; };
 const cleanSupplements = (list) => (Array.isArray(list) ? list : []).filter((s) => cleanText(s?.id, 60) && cleanText(s.name, 60))
-  .map((s) => ({ id: cleanText(s.id, 60), name: cleanText(s.name, 60), since: isDay(s.since) ? s.since : dayKey(), ...(s.removed === true && { removed: true }), updatedAt: cleanTime(s.updatedAt) }));
+  .map((s) => ({ id: cleanText(s.id, 60), name: cleanText(s.name, 60), ...(s.removed === true && { removed: true }), updatedAt: cleanTime(s.updatedAt) }));
 const cleanTaken = (t) => Object.fromEntries(Object.entries(t && typeof t === 'object' ? t : {}).filter(([date, d]) => isDay(date) && d && typeof d === 'object')
   .map(([date, d]) => [date, Object.fromEntries(Object.entries(d).filter(([id, x]) => id.length <= 60 && typeof x?.on === 'boolean').map(([id, x]) => [id, { on: x.on, updatedAt: cleanTime(x.updatedAt) }]))]));
 const cleanCheat = (c) => Object.fromEntries(Object.entries(c && typeof c === 'object' ? c : {}).filter(([date, d]) => isDay(date) && typeof d?.on === 'boolean').map(([date, d]) => [date, { on: d.on, updatedAt: cleanTime(d.updatedAt) }]));

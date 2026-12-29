@@ -176,18 +176,28 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round
 }
 .cheat[aria-pressed=true] { color: var(--on-pop); background: var(--pop); }
 .cheat svg { width: 1.125rem; height: 1.125rem; stroke-width: 2.5; }
-/* One quiet line. Each is still 44px high to tap. */
-.supplements { position: relative; display: flex; margin: -.75rem 0 .25rem; font-size: .875rem; }
-.supplements button, .supplements a { display: flex; align-items: center; min-width: 2.75rem; min-height: 2.75rem; color: var(--faint); }
-.supplements button { gap: .375rem; max-width: 100%; padding: 0; border: 0; font: inherit; text-align: left; overflow-wrap: anywhere; background: none; cursor: pointer; }
-.supplements div { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; column-gap: .75rem; }
-.supplements a { font-size: .75rem; }
-.supplements div + a { flex: none; justify-content: flex-end; margin-right: -1rem; padding-right: 1rem; } /* its tap area runs into the edge of the page */
+/* One quiet line of switches; unfolded, their names in two even columns. Each is still 44px high to tap. */
+.supplements { position: relative; display: flex; align-items: flex-start; margin: -.75rem 0 .25rem; font-size: .875rem; }
+.supplements button, .supplements a { display: flex; align-items: center; min-height: 2.75rem; color: var(--faint); }
+.supplements button { gap: .5rem; padding: 0; border: 0; font: inherit; text-align: left; overflow-wrap: anywhere; background: none; cursor: pointer; }
+.supplements a { min-width: 2.75rem; font-size: .75rem; }
+.switches { flex: 1; min-width: 0; display: flex; }
+.switches button { flex: 0 1 3.125rem; min-width: 1.75rem; } /* a long list moves closer together to stay on one line */
+.supplements:not(.unfolded) .switches span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.unfolded > .switches { display: grid; grid-template-columns: 1fr 1fr; column-gap: .75rem; }
+.unfolded > .switches span { min-width: 0; animation: unfold .18s; }
+@keyframes unfold { from { opacity: 0; translate: 0 -.25rem; } }
+.side { flex: none; margin-right: -1rem; } /* its tap area runs into the edge of the page */
+.side > * { justify-content: flex-end; width: 3.25rem; padding-right: 1rem; }
+.side .unfold { padding-right: .875rem; }
+.side svg { width: 1.25rem; height: 1.25rem; stroke-width: 2; transition: rotate .18s; }
+.unfolded .side svg { rotate: 180deg; }
+.supplements:not(.unfolded) .side a { display: none; }
 .supplements i { flex: none; width: 1.625rem; height: 1rem; padding: .125rem; border-radius: .5rem; background: var(--edge); transition: background .18s; }
 .supplements i::before { content: ""; display: block; width: .75rem; height: .75rem; border-radius: 50%; background: var(--page); transition: translate .18s; }
 .supplements button[aria-checked=true] i { background: var(--link); }
 .supplements button[aria-checked=true] i::before { translate: .625rem; }
-@media (prefers-reduced-motion: reduce) { .supplements i, .supplements i::before { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .supplements i, .supplements i::before, .side svg { transition: none; } .unfolded > .switches span { animation: none; } }
 .mine { margin-bottom: 1.25rem; }
 .mine .name { flex: 1; min-width: 0; }
 .mine form { flex: 1; padding: .5rem 0; }
