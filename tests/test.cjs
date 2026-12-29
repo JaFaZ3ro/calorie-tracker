@@ -730,24 +730,31 @@ async function suggestLogic(t) {
     assert(either.ideas.some((i) => i.place) && either.ideas.every((i) => i.place || i.meal.quick)); // restaurants are not filtered by it
     const natural = await find({ wish: { whole: true } }); assert(natural.ideas.length && natural.ideas.every((i) => i.meal?.whole)); // restaurants never count
     const out = await find({ wish: { kind: 'takeaway' } }); assert(out.ideas.every((i) => i.place));
-    assert.deepEqual([...new Set(out.ideas.map((i) => i.place))].sort(), ['chipotle', 'dominos', 'jjbean', 'kfc', 'subway', 'tims', 'whitespot']);
+    assert.deepEqual([...new Set(out.ideas.map((i) => i.place))].sort(), ['chipotle', 'dominos', 'jjbean', 'keg', 'kfc', 'subway', 'tims', 'whitespot']);
     assert.equal(new Set(out.ideas.slice(0, 3).map((i) => i.place)).size, 3); // three different places
   });
   await check('KFC: ideas are real meals, counted, and Never suggest knows it is chicken', async () => {
-    const ideas = async (never = [], calories = 600) => (await find({ wish: { kind: 'takeaway', calories }, now: 'dinner', never, closed: ['subway', 'chipotle', 'whitespot', 'dominos', 'jjbean', 'tims'] })).ideas;
+    const ideas = async (never = [], calories = 600) => (await find({ wish: { kind: 'takeaway', calories }, now: 'dinner', never, closed: ['keg', 'subway', 'chipotle', 'whitespot', 'dominos', 'jjbean', 'tims'] })).ideas;
     const some = await ideas(); assert(some.length > 10 && some.every((i) => i.build.shop === 'kfc' && i.says.length <= 1)); assert(some.some((i) => /2 × Original Recipe drumstick/.test(i.name)) && some.some((i) => /Zinger/.test(i.name)));
     assert(!some.some((i) => /Pepsi|dip|large|20 wings/i.test(i.name))); for (const never of ['meat', 'eggs', 'dairy', 'gluten', 'chicken']) assert.deepEqual((await ideas([never])).map((i) => i.name), []);
   });
   await check('White Spot: ideas suit the meal, never use a wrong number, and Never suggest is careful', async () => {
-    const ideas = async (now, never = []) => (await find({ wish: { kind: 'takeaway', calories: 700 }, now, never, closed: ['subway', 'chipotle', 'kfc', 'dominos', 'jjbean', 'tims'] })).ideas;
+    const ideas = async (now, never = []) => (await find({ wish: { kind: 'takeaway', calories: 700 }, now, never, closed: ['keg', 'subway', 'chipotle', 'kfc', 'dominos', 'jjbean', 'tims'] })).ideas;
     const [morning, lunch] = [await ideas('breakfast'), await ideas('lunch')]; const names = (l) => l.map((i) => i.name).join('; ');
     assert(/omelette|benedict|benny|hash|Sunny|breakfast/i.test(names(morning.slice(0, 6))), names(morning.slice(0, 6))); assert(/burger/.test(names(lunch)) && !/benedict|pancakes/i.test(names(lunch))); assert(!/Sirloin|vegan|Pirate/.test(names([...morning, ...lunch])));
     assert([...morning, ...lunch].every((i) => i.build.shop === 'whitespot' && i.says.length <= 1)); assert(lunch.some((i) => i.says.length && Object.keys(i.build.parts).length === 2));
     const meatless = names([...await ideas('lunch', ['meat']), ...await ideas('breakfast', ['meat'])]); assert(meatless && !/Legendary|Double Double|bigger|BC chicken|Club|beef|benedict$|Denver|Cheesesteak/i.test(meatless.replace(/Charred tomato & spinach benedict/g, '')), meatless);
     assert(!/steelhead|prawn|shrimp|salmon|fish/i.test(names(await ideas('lunch', ['fish'])))); assert(!/Thai|Panang/.test(names(await ideas('lunch', ['nuts']))));
   });
+  await check('The Keg: steaks come with a side, wrong numbers are left out, and its allergens count', async () => {
+    const ideas = async (never = [], calories = 700) => (await find({ wish: { kind: 'takeaway', calories }, now: 'dinner', never, closed: ['subway', 'chipotle', 'kfc', 'dominos', 'jjbean', 'tims', 'whitespot'] })).ideas; const names = (l) => l.map((i) => i.name).join('; ');
+    const all = await ideas(); assert(all.length > 5 && all.every((i) => i.place === 'keg' && i.says.length <= 1)); assert(all.some((i) => /sirloin|striploin|filet/i.test(i.name) && i.says.length)); assert(!/Oscar|BBQ pork|Mushroom truffle|Kids|Mini/.test(names(all)), names(all));
+    assert(all.filter((i) => /Teriyaki bowl|sandwich|salmon/i.test(i.name)).every((i) => !i.says.length)); // it doesn't say if a side is included
+    assert(!/lobster|crab|Caesar|salmon|tuna|Santa Fe|Fried chicken/i.test(names(await ideas(['fish'])))); assert(!/Pistachio/.test(names(await ideas(['nuts'], 900)))); assert(!/steak|sirloin|filet|rib|burger|striploin|chicken/i.test(names(await ideas(['meat']))));
+    const noMustard = names(await ideas(['mustard'])); assert(noMustard && !/burger|Cobb|Baja|Honey/i.test(noMustard), noMustard);
+  });
   await check('Tim Hortons: ideas suit the meal, and Never suggest knows what is in them', async () => {
-    const names = async (now, never = []) => (await find({ wish: { kind: 'takeaway', calories: { snack: 250, breakfast: 400 }[now] ?? 600 }, now, never, closed: ['subway', 'chipotle', 'kfc', 'dominos', 'jjbean', 'whitespot'], eaten: { calories: 500, protein: 20, carbs: 50, fat: 20 } })).ideas.map((i) => i.name).join('; ');
+    const names = async (now, never = []) => (await find({ wish: { kind: 'takeaway', calories: { snack: 250, breakfast: 400 }[now] ?? 600 }, now, never, closed: ['keg', 'subway', 'chipotle', 'kfc', 'dominos', 'jjbean', 'whitespot'], eaten: { calories: 500, protein: 20, carbs: 50, fat: 20 } })).ideas.map((i) => i.name).join('; ');
     const [breakfast, lunch, snack] = [await names('breakfast'), await names('lunch'), await names('snack')];
     assert(/English muffin/.test(breakfast) && !/donut/.test(breakfast) && breakfast.indexOf('English muffin') < breakfast.indexOf('loaded')); assert(/loaded bowl/.test(lunch) && !/donut|coffee|Capp|English muffin/.test(lunch)); assert(/Protein latte/.test(snack) && !/Iced Capp|quencher|syrup$/.test(snack));
     assert(/parfait/i.test(snack) && /Reese/.test(snack)); assert(!/parfait|Reese|pecan|walnut/i.test(await names('snack', ['nuts']))); // the allergen sheet says so
@@ -847,12 +854,12 @@ async function suggestScreens(t) {
   await check('says when nothing fits, and when the calories are used up', async () => {
     await page.getByText('Suggest a meal', { exact: true }).click(); await page.getByRole('button', { name: 'Use all 240' }).click(); await has('About 240 calories'); assert.equal(await page.getByRole('button', { name: /^Use all/ }).count(), 0);
     await t.addFood({ name: 'Oil', calories: 180, protein: 0, carbs: 0, fat: 20 }); await page.getByText('Suggest a meal', { exact: true }).click(); await h1('Suggest a Meal'); await has('That’s 140 more than the 60 you have left today'); const leave = (value) => page.evaluate((v) => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const store = r.result.transaction('settings', 'readwrite').objectStore('settings'); (v ? store.put({ key: 'leaveOut', value: v }) : store.delete('leaveOut')).onsuccess = () => { r.result.close(); ok(); }; }; }), value);
-    await leave({ closed: ['subway', 'chipotle', 'kfc', 'jjbean', 'tims', 'whitespot'], never: [], updatedAt: 1 }); await page.locator('#calories').fill('950'); await press('Low fat'); await press('Takeaway'); await page.getByText('Show ideas').click(); await has('Nothing fits this well'); assert(await page.locator('.ideas .off').count() > 0); await has(/over on fat|calories under/); await seen('68-nothing-fits'); await leave(null); await page.locator('.back').click(); await press('Fits my day'); await press('Either');
+    await leave({ closed: ['keg', 'subway', 'chipotle', 'kfc', 'jjbean', 'tims', 'whitespot'], never: [], updatedAt: 1 }); await page.locator('#calories').fill('950'); await press('Low fat'); await press('Takeaway'); await page.getByText('Show ideas').click(); await has('Nothing fits this well'); assert(await page.locator('.ideas .off').count() > 0); await has(/over on fat|calories under/); await seen('68-nothing-fits'); await leave(null); await page.locator('.back').click(); await press('Fits my day'); await press('Either');
     await t.addFood({ name: 'Cake', calories: 400, protein: 4, carbs: 50, fat: 20 }); await open(); await has('You’ve reached your calories for today, 340 over'); assert.equal(await page.getByText(/Takes you [\d,]+ calories over/).count(), 3); await seen('69-over');
     await page.locator('.back').click(); await h1('Suggest a Meal'); assert.equal(await page.locator('#calories').inputValue(), '200'); await has('You’ve reached your calories for today, 340 over'); assert.equal(await page.getByRole('button', { name: /^Use all/ }).count(), 0);
   });
   await check('Settings: restaurants and Never suggest, which carry on the list', async () => {
-    await page.getByText('Restaurants and foods to leave out').click(); await h1('Settings'); assert(await page.locator('#leaveout').evaluate((el) => Math.abs(el.getBoundingClientRect().top) < 200)); assert.equal(await page.locator('#leaveout .filter[aria-pressed=true]').count(), 7); await has('Don’t rely on it for allergies');
+    await page.getByText('Restaurants and foods to leave out').click(); await h1('Settings'); assert(await page.locator('#leaveout').evaluate((el) => Math.abs(el.getBoundingClientRect().top) < 200)); assert.equal(await page.locator('#leaveout .filter[aria-pressed=true]').count(), 8); await has('Don’t rely on it for allergies');
     await page.locator('[name=protein]').fill('121'); await page.locator('#leaveout .filter', { hasText: 'Domino’s' }).click();
     const add = async (word) => { await page.locator('[name=never]').fill(word); await press('Add'); };
     await add('Mushrooms'); await toast('Meals with mushrooms won’t be suggested'); await add('mushrom'); await toast('Check the spelling'); await add('egg'); assert.equal(await on('Eggs'), 1); await add(' '); await has('Type a food'); await press('Fish');
@@ -1034,7 +1041,7 @@ async function otherRestaurants(t) {
   const part = (name) => page.locator('details[open] .part').filter({ has: page.getByText(name, { exact: true }) }).click();
   const sum = async (text) => { try { await page.locator('.sum', { hasText: text }).waitFor(); } catch { assert.equal(await page.locator('.sum').innerText(), text); } };
   const scratch = async (name, title) => { await h1(name); await page.getByText('Start from scratch').click(); await h1(title); };
-  const start = async (name, title) => { await page.goto(url + '#today'); await h1('Today'); await page.goto(url + '#restaurants'); await h1('Pick a Restaurant'); await page.locator('.list').getByText(name, { exact: true }).click(); if (['KFC', 'White Spot'].includes(name)) await h1(title); else await scratch(name, title); };
+  const start = async (name, title) => { await page.goto(url + '#today'); await h1('Today'); await page.goto(url + '#restaurants'); await h1('Pick a Restaurant'); await page.locator('.list').getByText(name, { exact: true }).click(); if (['KFC', 'White Spot', 'The Keg'].includes(name)) await h1(title); else await scratch(name, title); };
   await seed();
   await check('Chipotle: burrito, bowl and tacos add up, and can be changed after logging', async () => {
     await tab('Add Food'); await page.locator('[name=name]').fill('chipotle'); await page.getByText('Build a Chipotle order').click(); await scratch('Chipotle', 'Build Your Chipotle');
@@ -1089,6 +1096,14 @@ async function otherRestaurants(t) {
     await press('Pirate Pak'); await toast(/^Not offered with this, so taken off: .*Fries, Coleslaw/); await press('Just starters and sides'); await part('Clam chowder (bowl)');
     await start('White Spot', 'Build Your White Spot'); await press('Burgers'); await part('BC chicken burger'); await open('Sides'); await part('Fries'); await press('Add to meal'); await h1('Create a Meal'); await has('White Spot BC chicken burger + Fries'); await has('1,125'); await has('Source: White Spot nutrition guide, April 2026');
     await page.setViewportSize({ width: 320, height: 568 }); await start('White Spot', 'Build Your White Spot'); await noSideways(); await t.noCuts('White Spot small'); await shot('135-whitespot-small'); await page.setViewportSize({ width: 393, height: 727 });
+  });
+  await check('The Keg: a steak with sides and extras, changed later, and the numbers it prints twice', async () => {
+    await page.setViewportSize({ width: 390, height: 844 }); await start('The Keg', 'Build Your Keg Meal'); await page.locator('details[open]').getByText('Prime rib (10 oz)').waitFor(); await t.noCuts('The Keg'); await shot('160-keg');
+    await part('Top sirloin (8 oz)'); await sum('310 calories'); await part('Prime rib (10 oz)'); await sum('810 calories'); await part('Top sirloin (8 oz)'); await sum('310 calories'); // one dish at a time; 810 fits its own protein, carbs and fat, 750 doesn't
+    await open('Sides'); await part('Garlic mashed potatoes'); await part('Side Caesar salad'); await open('Add to your meal'); await part('Whiskey peppercorn sauce'); await sum('870 calories'); await sum('Protein 63, Carbs 51, Fat 47'); await t.noCuts('The Keg order'); await shot('161-keg-order');
+    await press('Mains and bowls'); await part('BBQ pork ribs'); await page.locator('details[open]').getByText('This number looks wrong').first().waitFor(); await press('Steaks and prime rib'); await sum('870 calories');
+    await press('Add to meal'); await h1('Create a Meal'); await has('The Keg Top sirloin (8 oz) + Garlic mashed potatoes + Side Caesar salad + Whiskey peppercorn sauce'); await has('Source: The Keg nutrition page, December 2026'); await t.noCuts('The Keg in a meal');
+    await page.setViewportSize({ width: 320, height: 568 }); await start('The Keg', 'Build Your Keg Meal'); await noSideways(); await t.noCuts('The Keg small'); await press('Mains and bowls'); await t.noCuts('The Keg mains small'); await shot('162-keg-small'); await page.setViewportSize({ width: 393, height: 727 });
   });
   // Added up by hand from page 1 and 2 of KFC Canada's sheet.
   await check('KFC: things are counted, saved in a meal, and come back from a backup', async () => {
@@ -1162,6 +1177,8 @@ async function menus(t) {
     await find('blackberry quencher frozen small', 'Blackberry yuzu quencher (frozen, small)'); await has('330');
     await find('omelette bites bacon', 'Bacon & cheese omelette bites'); await portion('1 bite'); await has('105');
     await find('legendary burger', 'Legendary burger'); await has('781'); await has('29 g'); await has('Source: White Spot nutrition guide, April 2026');
+    await find('billy miner', 'Billy Miner pie'); await has('1,080'); await has('Source: The Keg nutrition page, December 2026'); await find('keg prime rib 14', 'Prime rib (14 oz)'); await has('1,040');
+    await tab('Add Food'); await page.locator('[name=name]').fill('keg'); await page.getByText('Build a Keg order', { exact: true }).waitFor();
     await find('honey dip timbit', 'Honey dip Timbit'); await page.locator('[name=count]').fill('4'); await has('200'); await page.locator('form button[type=submit]').click(); await toast('Added'); await h1('Today'); await has('Tim Hortons Honey dip Timbit');
     await tab('Add Food'); await page.locator('[name=name]').fill('Tim Hortons'); await page.getByText('See the Tim Hortons menu').click(); await h1('Tim Hortons'); await page.locator('.back').click(); await h1('Add Food');
     await page.context().setOffline(false);
@@ -1530,7 +1547,7 @@ async function planScreens(t) {
   await check('swaps a meal for a home-made one or a restaurant order', async () => {
     let list = await names(); await page.locator('.planned li').nth(2).getByText('Swap').click(); await h1('Swap a Meal'); assert.equal(await page.locator('.swaps li').count(), 5); await seen('94-swap'); const first = await page.locator('.swaps .name').first().innerText(); assert(!list.includes(first)); await press('Show me others'); await page.waitForFunction((n) => document.querySelector('.swaps .name').textContent !== n, first);
     const chosen = await page.locator('.swaps .name').first().innerText(); await page.locator('.swaps a').first().click(); await h1('Today’s Meals'); await toast('Swapped in'); assert.equal((await names())[2], chosen); assert(Math.abs(await total() - 2630) < 210); list = await names();
-    await page.locator('.planned li').nth(3).getByText('Swap').click(); await press('From a restaurant'); await page.locator('.swaps li').nth(2).waitFor(); await page.waitForFunction(() => /Subway|Chipotle|KFC|White Spot|Domino|Tim|JJ/.test(document.querySelector('.swaps').textContent)); await seen('95-swap-out'); await page.locator('.swaps a').first().click(); await h1('Today’s Meals'); await toast('Swapped in');
+    await page.locator('.planned li').nth(3).getByText('Swap').click(); await press('From a restaurant'); await page.locator('.swaps li').nth(2).waitFor(); await page.waitForFunction(() => /Subway|Chipotle|KFC|Keg|White Spot|Domino|Tim|JJ/.test(document.querySelector('.swaps').textContent)); await seen('95-swap-out'); await page.locator('.swaps a').first().click(); await h1('Today’s Meals'); await toast('Swapped in');
     assert.deepEqual((await names()).slice(0, 3), list.slice(0, 3)); assert(Math.abs(await total() - 2630) < 260); const [plan] = await store('plans'); assert.equal(plan.meals[3].type, 'takeaway'); assert(plan.meals[3].items[0].source && plan.meals[3].items[0].calories > 0);
   });
   await check('says when the day changed, and refits the portions', async () => {

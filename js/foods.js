@@ -214,7 +214,7 @@ export function loadShops() {
   loadingShops ??= fetch('data/restaurants.json')
     .then((res) => { if (!res.ok) throw new Error(`Restaurants: ${res.status}`); return res.json(); })
     .then((shops) => shops.map((shop) => {
-      const parts = shop.parts.map(([name, group, sizes]) => ({ key: `${group}|${name}`, name, group, sizes }));
+      const parts = shop.parts.map(([name, group, sizes, inside = '', listed = 0]) => ({ key: `${group}|${name}`, name, group, sizes, inside, listed: listed === 1 })); // inside: words for what it contains, if the restaurant lists that
       // Menu items to start from: what goes in each, and the restaurant's own number for it in the sizes it gives one.
       const menu = (shop.menu ?? []).map(([name, group, size, recipe, numbers, also, foods]) => ({ name, group, size, numbers, also, foods, parts: Object.fromEntries(recipe.map((k) => (typeof k === 'string' ? [k, 1] : k))) }));
       return { ...shop, parts, menu, byKey: new Map(parts.map((p) => [p.key, p])) };
@@ -279,7 +279,7 @@ export function describeOrder(order, shop) {
   const [, label, noun] = size;
   const chosen = shop.parts.filter((p) => order.parts[p.key]);
   const main = shop.main ?? 'Protein';
-  const mains = chosen.filter((p) => p.group === main || shop.dishes).map((p) => (shop.counts ? howManyOf(p.name, order.parts[p.key], shop) : p.name)); // White Spot and KFC: everything in it
+  const mains = chosen.filter((p) => p.group === main || shop.dishes).map((p) => (shop.counts ? howManyOf(p.name, order.parts[p.key], shop) : p.name)); // White Spot, KFC and The Keg: everything in it
   return {
     name: start ? `${shop.name} ${start.name} (${noun.replace(/ pizza$/, '')}${changed ? ', your way' : ''})`.replace(' (pasta)', '').replace('(pasta, ', '(') : `${shop.name} ${shop.dishes ? '' : `${noun}: `}${mains.slice(0, 4).join(' + ') || `no ${main.toLowerCase()}`}${mains.length > 4 ? ` + ${mains.length - 4} more` : ''}`,
     portion: `${shop.dishes ? '' : `${label}${order.eaten ? `, ${eatenText(size, order.eaten).replace(/^W/, 'w')}` : ''}: `}${chosen.map((p) => howManyOf(p.name, order.parts[p.key], shop)).join('; ')}`,

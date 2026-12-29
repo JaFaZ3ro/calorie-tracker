@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Turns the restaurants' own nutrition files into data/restaurants.json. Run only when a restaurant publishes new numbers.
 
-  python3 -I tools/build_restaurants.py CHIPOTLE_PDF DOMINOS_PDF data/menus.json CHIPOTLE_MEALS_HTML WHITESPOT_PDF KFC_PDF data/restaurants.json
+  python3 -I tools/build_restaurants.py CHIPOTLE_PDF DOMINOS_PDF data/menus.json CHIPOTLE_MEALS_HTML WHITESPOT_PDF KFC_PDF KEG_JSON data/restaurants.json
 
 Numbers are copied exactly as published. Anything unexpected stops the script; nothing is guessed. Needs pdftotext (poppler).
 Where they come from:
@@ -9,6 +9,7 @@ Where they come from:
   Domino's    the guide build_menus.py uses; read by dominos_guide.py
   White Spot  the guide build_menus.py uses; read by whitespot_guide.py
   KFC         the sheet build_menus.py uses; read by kfc_guide.py
+  The Keg     the saved page build_menus.py uses; read by keg_guide.py
   Menu items to start from: see menu_templates.py. Run build_menus.py first if the Domino's guide is new.
 Subway is not here: it is in data/foods.json, made by build_foods.py.
 """
@@ -16,9 +17,9 @@ import html, json, os, re, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dominos_guide import build_your_own
-import kfc_guide, menu_templates, whitespot_guide
+import keg_guide, kfc_guide, menu_templates, whitespot_guide
 
-chipotle_pdf, dominos_pdf, menus_json, chipotle_meals, whitespot_pdf, kfc_pdf, out = sys.argv[1:8]
+chipotle_pdf, dominos_pdf, menus_json, chipotle_meals, whitespot_pdf, kfc_pdf, keg_json, out = sys.argv[1:9]
 fail = lambda msg: sys.exit('STOPPED: ' + msg)
 num = lambda s: int(float(s)) if float(s).is_integer() else float(s)
 layout = lambda pdf: subprocess.run(['pdftotext', '-layout', pdf, '-'], capture_output=True, text=True, check=True).stdout
@@ -117,7 +118,7 @@ chipotle = {
 dominos = build_your_own(dominos_pdf, fail, part)
 chipotle['menu'] = menu_templates.chipotle(chipotle_meals, chipotle, fail)
 dominos['menu'] = menu_templates.dominos(dominos_pdf, menus_json, dominos, fail)
-data = [chipotle, dominos, whitespot_guide.builder(whitespot_pdf, fail, part), kfc_guide.builder(kfc_pdf, fail, part)]
+data = [chipotle, dominos, whitespot_guide.builder(whitespot_pdf, fail, part), kfc_guide.builder(kfc_pdf, fail, part), keg_guide.builder(keg_json, fail, part)]
 for r in data:
     keys = [p[1] + '|' + p[0] for p in r['parts']]
     if len(set(keys)) != len(keys): fail(f"{r['name']} has two ingredients with the same name")
