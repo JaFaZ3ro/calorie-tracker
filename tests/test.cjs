@@ -266,7 +266,7 @@ async function cheatDays(t) {
 }
 async function supplements(t) {
   const { page, url, h1, tab, has, toast, imp, shot } = t; const S = page.locator('main:not(.beside) .supplements');
-  const tick = (name) => S.getByRole('button', { name, exact: true }); const on = (name) => tick(name).getAttribute('aria-pressed'); const says = (x) => S.getByText(x, { exact: true }).waitFor();
+  const tick = (name) => S.getByRole('switch', { name, exact: true }); const on = (name) => tick(name).getAttribute('aria-checked'); const says = (x) => S.getByText(x, { exact: true }).waitFor();
   const press = (x) => page.getByRole('button', { name: x, exact: true }).click(); const saved = async () => { const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); return JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); };
   await t.seed(); await tab('Today');
   await check('supplements: choose your own, then tick them off', async () => {

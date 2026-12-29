@@ -199,11 +199,11 @@ function supplementTicks(all, taken, date) {
   const change = (text) => h('a', { href: '#supplements', 'aria-label': text === 'Edit' && 'Edit supplements' }, text);
   if (!list.length) return date === dayKey() && h('div', { class: 'supplements' }, change('Add supplements'));
   const done = h('span', { class: 'sr', 'aria-live': 'polite' });
-  const count = () => { done.textContent = `${buttons.filter((b) => b.getAttribute('aria-pressed') === 'true').length} of ${list.length} taken`; };
+  const count = () => { done.textContent = `${buttons.filter((b) => b.getAttribute('aria-checked') === 'true').length} of ${list.length} taken`; };
   const buttons = list.map((s) => {
-    const button = h('button', { type: 'button', 'aria-pressed': String(isTaken(taken, date, s.id)), onclick: async () => {
-      const on = button.getAttribute('aria-pressed') !== 'true';
-      const show = (now) => { button.setAttribute('aria-pressed', String(now)); count(); };
+    const button = h('button', { type: 'button', role: 'switch', 'aria-checked': String(isTaken(taken, date, s.id)), onclick: async () => {
+      const on = button.getAttribute('aria-checked') !== 'true';
+      const show = (now) => { button.setAttribute('aria-checked', String(now)); count(); };
       show(on);
       try {
         await inTurn(async () => {
@@ -211,11 +211,11 @@ function supplementTicks(all, taken, date) {
           await db.putSetting('taken', { ...now, [date]: { ...now[date], [s.id]: { on, updatedAt: Date.now() } } });
         });
       } catch (err) { console.error(err); show(!on); toast('Not saved. Try again.'); }
-    } }, h('i', {}, icon('M5 12.5l4.5 4.5L19 7.5')), h('span', {}, s.name));
+    } }, h('i', {}), h('span', {}, s.name));
     return button;
   });
   count();
-  return h('div', { class: 'supplements', role: 'group', 'aria-label': 'Supplements' }, buttons, change('Edit'), done);
+  return h('div', { class: 'supplements', role: 'group', 'aria-label': 'Supplements' }, h('div', {}, buttons), change('Edit'), done);
 }
 async function supplementsScreen() {
   const list = (await db.getSetting('supplements') ?? []).filter((s) => !s.removed);
