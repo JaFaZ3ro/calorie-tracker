@@ -196,9 +196,9 @@ const addSupplement = (name) => changeSupplements((list) => {
 });
 function supplementTicks(all, taken, date) {
   const list = (all ?? []).filter((s) => isTaken(taken, date, s.id) || (!s.removed && s.since <= date));
-  const change = (text) => h('a', { class: 'x', href: '#supplements' }, text);
-  if (!list.length) return date === dayKey() && h('div', { class: 'supplements' }, change('Add supplements to tick off'));
-  const done = h('span', { class: 'soft', 'aria-live': 'polite' });
+  const change = (text) => h('a', { href: '#supplements', 'aria-label': text === 'Edit' && 'Edit supplements' }, text);
+  if (!list.length) return date === dayKey() && h('div', { class: 'supplements' }, change('Add supplements'));
+  const done = h('span', { class: 'sr', 'aria-live': 'polite' });
   const count = () => { done.textContent = `${buttons.filter((b) => b.getAttribute('aria-pressed') === 'true').length} of ${list.length} taken`; };
   const buttons = list.map((s) => {
     const button = h('button', { type: 'button', 'aria-pressed': String(isTaken(taken, date, s.id)), onclick: async () => {
@@ -215,7 +215,7 @@ function supplementTicks(all, taken, date) {
     return button;
   });
   count();
-  return h('div', { class: 'supplements' }, h('div', { class: 'top' }, h('span', {}, h('b', {}, 'Supplements'), ' ', done), change('Edit')), h('div', { class: 'ticks', role: 'group', 'aria-label': 'Supplements' }, buttons));
+  return h('div', { class: 'supplements', role: 'group', 'aria-label': 'Supplements' }, buttons, change('Edit'), done);
 }
 async function supplementsScreen() {
   const list = (await db.getSetting('supplements') ?? []).filter((s) => !s.removed);

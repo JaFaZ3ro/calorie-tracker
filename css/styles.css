@@ -176,19 +176,15 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round
 }
 .cheat[aria-pressed=true] { color: var(--on-pop); background: var(--pop); }
 .cheat svg { width: 1.125rem; height: 1.125rem; stroke-width: 2.5; }
-.supplements { margin-bottom: 1rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
-.supplements > .x { padding-left: 0; }
-.supplements .top { display: flex; align-items: center; justify-content: space-between; font-size: .9375rem; }
-.supplements .top b { margin-right: .375rem; }
-.ticks { display: flex; flex-wrap: wrap; gap: .5rem; }
-.ticks button {
-  display: flex; align-items: center; gap: .5rem; min-height: 2.75rem; max-width: 100%; padding: .375rem .875rem .375rem .5rem; border: 1px solid var(--line); border-radius: 1.375rem;
-  font: inherit; font-size: 1rem; text-align: left; overflow-wrap: anywhere; color: var(--ink); background: none; cursor: pointer;
-}
-.ticks i { flex: none; display: grid; place-items: center; width: 1.5rem; height: 1.5rem; border: 1.5px solid var(--soft); border-radius: 50%; color: transparent; }
-.ticks svg { width: 1rem; height: 1rem; stroke-width: 3; }
-.ticks button[aria-pressed=true] { border-color: transparent; background: var(--tint); }
-.ticks button[aria-pressed=true] i { border-color: var(--link); color: var(--page); background: var(--link); }
+/* One quiet line. Each is still 44px high to tap. */
+.supplements { position: relative; display: flex; flex-wrap: wrap; column-gap: .875rem; margin: -.75rem 0 .25rem; font-size: .875rem; }
+.supplements button, .supplements a { display: flex; align-items: center; min-width: 2.75rem; min-height: 2.75rem; color: var(--faint); }
+.supplements button { gap: .375rem; max-width: 100%; padding: 0; border: 0; font: inherit; text-align: left; overflow-wrap: anywhere; background: none; cursor: pointer; }
+.supplements a { margin-left: auto; justify-content: flex-end; font-size: .75rem; }
+.supplements a:first-child { margin-left: 0; }
+.supplements i { flex: none; display: grid; place-items: center; width: 1.125rem; height: 1.125rem; border: 1.5px solid var(--faint); border-radius: 50%; color: transparent; }
+.supplements svg { width: .75rem; height: .75rem; stroke-width: 3.5; }
+.supplements button[aria-pressed=true] i { border-color: var(--link); color: var(--page); background: var(--link); }
 .mine { margin-bottom: 1.25rem; }
 .mine .name { flex: 1; min-width: 0; }
 .mine form { flex: 1; padding: .5rem 0; }
