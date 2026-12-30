@@ -276,15 +276,15 @@ async function supplementsScreen() {
   ];
 }
 
-// On a cheat day it only says what was eaten, so nothing is left or over.
-function summary(total, wanted, week, cheat) {
-  const targets = cheat ? null : wanted;
+// On a cheat day and on a day that has ended it only says what was eaten, so nothing is left or over (final).
+function summary(total, wanted, week, final) {
+  const targets = final ? null : wanted;
   const goal = targets?.calories;
   const left = goal ? Math.round(goal) - Math.round(total.calories) : null;
   return h('div', { class: 'left' },
     h('div', { class: 'leftrow' },
       h('div', {}, h('p', { class: 'big' }, whole(goal ? Math.abs(left) : total.calories)),
-        h('p', { class: 'bigword' }, cheat ? 'calories eaten' : !goal ? 'calories' : left < 0 ? 'calories over' : 'calories left')),
+        h('p', { class: 'bigword' }, final ? 'calories eaten' : !goal ? 'calories' : left < 0 ? 'calories over' : 'calories left')),
       h('div', { class: 'leftside' },
         wanted?.calories > 0 && week?.eaten && h('a', { class: 'weekly', href: '#history', 'aria-label': `7-day average: ${whole(week.eaten.calories)} calories, ${offWords(week)}. Open History` },
           h('span', { class: 'soft' }, '7-day average'), h('span', {}, h('b', {}, whole(week.eaten.calories)), offTag(week))),
@@ -645,6 +645,7 @@ document.addEventListener('touchcancel', endSwipe);
 async function dayScreen(date) {
   const isToday = date === dayKey();
   const ahead = date > dayKey();
+  const ended = date < dayKey();
   const [entries, plan, planned, next, counts, week, cheats, supplements, taken, unfolded] = await Promise.all([db.entriesOn(date), planOn(date), (isToday || ahead) && db.getPlan(date), isToday && db.getPlan(tomorrow()), db.getSetting('mealCounts'), isToday && lastWeek(), db.getSetting('cheat'), db.getSetting('supplements'), db.getSetting('taken'), db.getSetting('supplementsOpen')]);
   const cheat = isCheat(cheats, date);
   const { targets, profile } = plan;
@@ -656,14 +657,14 @@ async function dayScreen(date) {
   const hasTargets = targets && ['calories', 'protein', 'carbs', 'fat'].some((k) => targets[k]);
   const page = [
     h('div', { class: 'head', 'data-day': date }, h('h1', { tabindex: -1 }, near ? dayLabel(date) : WEEKDAYS[toDate(date).getDay()]), datePicker(date),
-      summary(total, targets, week, cheat),
+      summary(total, targets, week, cheat || ended),
       plan.calc && h('a', { class: 'daytype', href: `#plan/${date}` }, h('span', {}, h('b', {}, dayTitle(plan.sessions)), ownText(plan.own) && h('small', {}, ownText(plan.own))), h('span', {}, 'Change')),
       !ahead && h('button', { type: 'button', class: 'cheat', 'aria-pressed': String(cheat), onclick: guard(() => setCheat(date, targets?.calories > 0), 'Not saved. Try again.') }, cheat && icon('M5 12.5l4.5 4.5L19 7.5'), 'Cheat day')),
     installNote(),
     plan.short > 0 && h('p', { class: 'note' }, shortText(plan)),
     weight && !waiting && (weight.trend.state === 'suggest' || weight.farOff) && h('p', { class: 'note' }, 'Your weight trend suggests changing your targets. Nothing changes unless you say so. ', h('a', { href: '#weight' }, 'Have a look')),
-    !hasTargets && h('p', { class: 'note' }, 'Set your daily targets to see how much you have left. ', h('a', { href: '#settings' }, 'Set targets')),
-    hasTargets && !targets.calories && h('p', { class: 'note' }, 'Your calorie bar is missing because no calorie target is saved. Check your grams in Settings, then tap Save targets. ', h('a', { href: '#settings' }, 'Open Settings')),
+    !ended && !hasTargets && h('p', { class: 'note' }, 'Set your daily targets to see how much you have left. ', h('a', { href: '#settings' }, 'Set targets')),
+    !ended && hasTargets && !targets.calories && h('p', { class: 'note' }, 'Your calorie bar is missing because no calorie target is saved. Check your grams in Settings, then tap Save targets. ', h('a', { href: '#settings' }, 'Open Settings')),
     supplementTicks(supplements, taken, date, unfolded === true),
     !entries.length && h('p', { class: 'empty soft' }, isToday ? 'Nothing logged yet today. Tap + to add a food.' : ahead ? 'Nothing logged for this day yet.' : 'Nothing logged on this day.'),
     dayParts(entries, date, counts?.[date]),

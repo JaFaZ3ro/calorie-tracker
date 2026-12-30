@@ -172,10 +172,10 @@ async function logging(t) {
     await addFood({ name: 'Pizza', calories: 1400, protein: 50, carbs: 160, fat: 55, date: day(1) });
     await h1('Yesterday');
     await addFood({ name: 'Ice cream', calories: 900, carbs: 90, fat: 40, date: day(1) });
-    await has('300'); await has('calories over'); await page.waitForTimeout(400); assert(Math.abs(await t.filled(page.locator('.head .daybar'), '.over') - 13) <= 1); await shot('7-over');
+    await has('2,300'); await has('calories eaten'); assert.equal(await page.locator('.head .daybar').count(), 0); await shot('7-ended');
     await addFood({ name: 'Pasta', calories: 1650, protein: 60, carbs: 210, fat: 45, date: day(40) });
     await tab('History'); await h1('History'); await has('Yesterday'); await has('2,300'); await has('Each bar fills up at 2,000 calories');
-    const days = page.locator('.days .daybar'); assert.equal(await days.count(), 3); assert.equal(await days.locator('.over').count(), 1);
+    const days = page.locator('.days .daybar'); assert.equal(await days.count(), 3); assert.equal(await days.locator('.over').count(), 1); assert(Math.abs(await t.filled(days.nth(1), '.over') - 13) <= 1);
     assert.equal(await t.filled(days.nth(0), '.eaten'), 46); assert(Math.abs(await t.filled(days.nth(2), '.eaten') - 82.5) <= 1); // 920 and 1,650 of 2,000
     await noSideways(); await t.noCuts('History'); await shot('8-history');
     await page.locator('.days').getByText('Yesterday').click(); await has('Pizza');
@@ -246,7 +246,7 @@ async function cheatDays(t) {
     await pages(row(3)); await press(); await shot('153-cheat-nudge'); await box.getByText('Plan tomorrow').click(); await page.waitForFunction((d) => location.hash === `#dayplan/${d}`, day(-1)); await box.waitFor({ state: 'detached' });
   });
   await check('earlier days can be marked, History shows them, and coming days have no button', async () => {
-    await pages({}); await page.goto(`${url}#day/${day(1)}`); await h1('Yesterday'); await has('calories over'); await button.click(); await toast('Marked as a cheat day'); assert.equal(await box.count(), 0); await has('calories eaten');
+    await pages({}); await page.goto(`${url}#day/${day(1)}`); await h1('Yesterday'); await has('calories eaten'); assert.equal(await page.locator('.head .bar').count(), 0); assert(!/left|over|of 2,000/.test(await page.locator('.head').innerText())); await shot('157-ended'); await button.click(); await toast('Marked as a cheat day'); assert.equal(await box.count(), 0); await has('calories eaten');
     await page.goto(`${url}#day/${day(3)}`); await button.click(); await toast('Marked as a cheat day'); await page.goto(`${url}#day/${day(-1)}`); await h1('Tomorrow'); assert.equal(await button.count(), 0);
     await tab('History'); assert.equal(await page.locator('.cheated').count(), 2); await has('Nothing logged'); await t.noCuts('History'); await shot('154-cheat-history');
     await page.setViewportSize({ width: 320, height: 568 }); await t.noSideways(); await t.noCuts('History small'); await tab('Today'); await press(); await t.noSideways(); await shot('155-cheat-small'); await box.getByText('Thanks').click(); await t.noCuts('Today small'); await page.setViewportSize({ width: 393, height: 727 });
@@ -1470,8 +1470,8 @@ async function targetScreens(t) {
     await tab('Settings'); await page.getByRole('link', { name: 'Your profile' }).click(); await h1('Your Profile'); await page.locator('[name=kg]').fill('100'); await press('Save profile'); await toast('Past days stay');
     await tab('Today'); await top('of 3,050 eaten'); assert.deepEqual((await store('days')).filter((d) => d.date < day(0)), before);
     await tab('History'); await has('Each bar fills up at that day’s target'); const bar = (n) => page.locator('.days .daybar').nth(n).evaluate((el) => [...el.children].map((i) => Math.round(parseFloat(i.style.width)))); assert.deepEqual(await bar(1), [97, 3]); // yesterday: 2,300 of 2,220
-    await page.locator('.days a').nth(1).click(); await top('2,300 of 2,220 eaten'); await page.locator('.daytype').click(); await h1('Yesterday’s Targets'); await press('+ Light'); await top('2,520'); // still with the weight it had then
-    await page.locator('.back').click(); await top('of 2,520 eaten'); await tab('History'); await page.locator('.days a').nth(2).click(); await top('1,650 of 2,000 eaten'); assert.equal(await page.locator('.daytype').count(), 0); // from before the profile
+    await page.locator('.days a').nth(1).click(); await top('2,300'); await top('calories eaten'); await page.locator('.daytype').click(); await h1('Yesterday’s Targets'); await press('+ Light'); await top('2,520'); // still with the weight it had then
+    await page.locator('.back').click(); await top('calories eaten'); await tab('History'); await page.locator('.days .daybar').nth(2).waitFor(); assert.deepEqual(await bar(1), [91]); assert(Math.abs((await bar(2))[0] - 82.5) <= 1); /* 2,300 of 2,520 and 1,650 of 2,000 */ await page.locator('.days a').nth(2).click(); await top('1,650'); await top('calories eaten'); assert.equal(await page.locator('.daytype').count(), 0); // from before the profile
     await tab('Settings'); await page.getByRole('link', { name: 'Your profile' }).click(); await page.locator('[name=kg]').fill('80'); await press('Save profile'); await toast('Profile saved');
   });
   await check('logs weight, shows the average, and only changes targets when accepted', async () => {
@@ -1736,8 +1736,8 @@ async function otherDays(t) {
     await open(); await page.emulateMedia({ colorScheme: 'dark' }); await shot('131-bin-dark'); await page.emulateMedia({ colorScheme: 'light' });
     await bin.tap(); await toast('Deleted Oats'); await row.waitFor({ state: 'detached' }); await page.getByRole('button', { name: 'Undo' }).click(); await row.waitFor(); await h1('Today'); await gone();
   });
-  await check('the top of every day is as tall, with or without a back arrow', async () => {
-    const tall = () => page.locator('.head').evaluate((el) => el.getBoundingClientRect().height); await settled(); const today = await tall(); await before(); await h1('Yesterday'); assert.equal(await tall(), today); await tab('Today'); await h1('Today');
+  await check('the top of every day starts at the same height, with or without a back arrow', async () => {
+    const tall = () => page.locator('main:not(.beside) .head .big').evaluate((el) => el.getBoundingClientRect().top + scrollY); await settled(); const today = await tall(); await before(); await h1('Yesterday'); assert.equal(await tall(), today); await tab('Today'); await h1('Today');
   });
   await check('two weeks ahead is as far as it goes', async () => {
     await page.goto(url + '#day/2026-10-28'); await h1('Wednesday'); await next(); await toast('two weeks ahead'); assert.equal(await hash(), '#day/2026-10-28'); await tab('Today');
