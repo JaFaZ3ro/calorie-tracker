@@ -7,7 +7,7 @@ import {
 import { measuresOf, amountOn, withAmount, scaled, tidyCount, loggedName } from './amounts.js';
 import { PLACES, GROUPS, groupOf, mealAt, CALORIE_RANGE, startCalories, aimFor, findIdeas, countHidden, homeItems, amountText, loadHomeMeals } from './suggest.js';
 import { COUNTS, POWDER, powderItem, totalOf, shapeOf, shareOf, planDay, refit, othersFor, isAvoided } from './plan.js';
-import { PRESETS, GOALS, STEPS, PER_KG, LIMITS, ageOn, calculate, sessionBurn, finish, weekAverage, calibrate, isFarOff, averageWeek, WEEK_NEEDS } from './targets.js';
+import { TIMES, LENGTHS, EFFORTS, GOALS, STEPS, PER_KG, LIMITS, KCAL_PER_KG, ageOn, calculate, calculateWeek, weekOf, finish, weekAverage, calibrate, isFarOff, averageWeek, WEEK_NEEDS } from './targets.js';
 import { tidyCode, typedCode, startCamera, stopCamera, askOpenFoodFacts, isComplete, labelStart, fromLabel, scannedPortions } from './barcode.js';
 
 const APP = 'calorie-tracker';
@@ -661,10 +661,10 @@ async function dayScreen(date) {
   const page = [
     h('div', { class: 'head', 'data-day': date }, h('h1', { tabindex: -1 }, near ? dayLabel(date) : WEEKDAYS[toDate(date).getDay()]), datePicker(date),
       summary(total, targets, week, cheat || ended, cheat),
-      plan.calc && h('a', { class: 'daytype', href: `#plan/${date}` }, h('span', {}, h('b', {}, dayTitle(plan.sessions)), ownText(plan.own) && h('small', {}, ownText(plan.own))), h('span', {}, 'Change')),
       !ahead && h('button', { type: 'button', class: 'cheat', 'aria-pressed': String(cheat), onclick: guard(() => setCheat(date, targets?.calories > 0), 'Not saved. Try again.') }, cheat && icon('M5 12.5l4.5 4.5L19 7.5'), 'Cheat day')),
     installNote(),
-    !cheat && plan.short > 0 && h('p', { class: 'note' }, shortText(plan)),
+    isToday && !cheat && profile && !profile.workouts && h('p', { class: 'note' }, 'Your target is now the same every day. A few questions make it fit you. ', h('a', { href: '#profile' }, 'Answer them')),
+    !cheat && !ended && plan.short > 0 && h('p', { class: 'note' }, shortText(plan)),
     weight && !waiting && (weight.trend.state === 'suggest' || weight.farOff) && h('p', { class: 'note' }, 'Your weight trend suggests changing your targets. Nothing changes unless you say so. ', h('a', { href: '#weight' }, 'Have a look')),
     !ended && !cheat && !hasTargets && h('p', { class: 'note' }, 'Set your daily targets to see how much you have left. ', h('a', { href: '#settings' }, 'Set targets')),
     !ended && !cheat && hasTargets && !targets.calories && h('p', { class: 'note' }, 'Your calorie bar is missing because no calorie target is saved. Check your grams in Settings, then tap Save targets. ', h('a', { href: '#settings' }, 'Open Settings')),
@@ -688,29 +688,32 @@ const shiftDay = (key, by) => { const d = toDate(key); d.setDate(d.getDate() + b
 const between = (n, [least, most]) => Number.isFinite(n) && n >= least && n <= most;
 const signed = (n) => `${n < 0 ? '−' : '+'}${whole(Math.abs(n))}`;
 const listed = (list) => list.join(', ').replace(/, ([^,]*)$/, ' and $1');
-const dayTitle = (sessions) => `${sessions.length ? listed([...new Set(sessions.map((s, i) => (i ? small(s.name) : s.name)))]) : 'Rest'} day`;
-const presetsOf = (profile) => PRESETS.map(([id, name, met, minutes]) => ({ id, name, met, minutes, ...profile.presets?.[id] }));
 
 // One day, worked out from the profile. A day keeps the numbers it was made with, so a new profile never changes the past.
 function makeDay(who, date, { sessions, custom = false, own = {} }) {
   const calc = calculate(who, sessions);
   return { date, who, sessions, custom, own, calc, ...finish(calc, own) };
 }
+// The target is the same every day: the average of a week. Up to version 34 each day had its own, from that day's sessions.
+// profile.flat is the first day with the average; days before it are still worked out the old way, so the past never changes.
 function dayFrom(profile, date, kept) {
   const { male, cm, kg, bodyfat, steps, goal, proteinPerKg, fatPerKg, offset } = profile;
-  const sessions = kept?.custom ? kept.sessions : profile.week?.[toDate(date).getDay()] ?? [];
-  return makeDay({ male, age: ageOn(profile.born, date), cm, kg, bodyfat, steps, goal, proteinPerKg, fatPerKg, offset }, date, { sessions, custom: kept?.custom, own: kept?.own });
+  const who = { male, age: ageOn(profile.born, date), cm, kg, bodyfat, steps, goal, proteinPerKg, fatPerKg, offset };
+  if (!(profile.flat <= date)) return makeDay(who, date, { sessions: kept?.custom ? kept.sessions : profile.week?.[toDate(date).getDay()] ?? [], custom: kept?.custom, own: kept?.own });
+  const week = profile.workouts ? weekOf(profile.workouts) : WEEKDAYS.map((_, i) => profile.week?.[i] ?? []); // until the questions are answered, the week set up before
+  const [calc, own] = [calculateWeek(who, week), profile.own ?? {}];
+  return { date, who, sessions: [], custom: false, own, calc, ...finish(calc, own) };
 }
 // Days that have ended are saved as they were. This runs before anything about the profile can change.
 async function settle() {
   const profile = await db.getSetting('profile');
   const today = dayKey();
-  if (!profile || profile.settled >= today) return profile;
+  if (!profile || (profile.flat && profile.settled >= today)) return profile;
   const kept = new Map((await db.allDays()).map((d) => [d.date, d]));
   const oldest = shiftDay(today, -400);
   const days = [];
   for (let date = profile.settled > oldest ? profile.settled : oldest; date < today; date = shiftDay(date, 1)) days.push({ ...dayFrom(profile, date, kept.get(date)), updatedAt: Date.now() });
-  const settled = { ...profile, settled: today };
+  const settled = { ...profile, settled: today, flat: profile.flat ?? today };
   await db.putDays(days, settled);
   return settled;
 }
@@ -719,7 +722,7 @@ let saving = Promise.resolve();
 const inTurn = (work) => { const next = saving.then(work); saving = next.catch(() => {}); return next; };
 const saveProfile = (change) => inTurn(async () => {
   const now = await settle();
-  const profile = { proteinPerKg: PER_KG.protein, fatPerKg: PER_KG.fat, offset: 0, week: {}, presets: {}, since: dayKey(), settled: dayKey(), ...now, ...change, updatedAt: Date.now() };
+  const profile = { proteinPerKg: PER_KG.protein, fatPerKg: PER_KG.fat, offset: 0, goal: 'same', own: {}, since: dayKey(), settled: dayKey(), flat: dayKey(), ...now, ...change, updatedAt: Date.now() };
   await db.putSetting('profile', profile);
   return profile;
 });
@@ -735,93 +738,45 @@ const NAMES = { calories: 'calories', protein: 'protein', carbs: 'carbs', fat: '
 // Which numbers are the owner's own. Calories typed in don't count while carbs are set too.
 const ownKeys = (own = {}) => NUMBERS.filter((k) => own[k] != null && !(k === 'calories' && own.carbs != null));
 const ownText = (own) => { const keys = ownKeys(own); return keys.length ? `Set by you: ${listed(keys.map((k) => NAMES[k]))}` : ''; };
-const shortText = (day) => (day.short ? `Protein and fat alone use ${whole(day.short)} calories more than this day’s target, so carbs are 0. Raise the calories, or lower protein or fat.` : '');
+const shortText = (day) => (day.short ? `Protein and fat alone use ${whole(day.short)} calories more than your target, so carbs are 0. Raise the calories, or lower protein or fat.` : '');
 
-// How one day's targets were worked out, line by line.
-function breakdown({ who, sessions, calc, own, targets }) {
+// How the daily target was worked out, line by line.
+function breakdown({ who, calc, own, targets }, workouts) {
   const line = (name, value, note) => h('li', {}, h('span', {}, name, note && h('small', {}, note)), h('b', {}, value));
   const mine = ownKeys(own);
   const mark = (k) => (mine.includes(k) ? 'set by you' : null);
-  const goal = GOALS.find(([k]) => k === who.goal)[1];
-  const [, steps] = STEPS.find(([k]) => k === who.steps);
   return h('div', {}, h('ul', { class: 'sums' },
     line('Resting burn', whole(calc.resting), `What your body uses lying still, from your age (${who.age}), height and weight (${grams(who.kg)} kg). ten Haaf 2014.`),
     calc.check != null && line('Cross-check', whole(calc.check), `Cunningham, from ${grams(who.bodyfat)}% body fat. Only to compare, not used.`),
-    line('A normal day', whole(calc.baseline), `Resting burn × ${calc.factor}, for steps: ${small(steps)}`),
-    sessions.map((s) => line(s.name, signed(sessionBurn(s, who.kg)), `${grams(s.minutes)} minutes at ${grams(s.met)} MET`)),
-    line('Maintenance', whole(calc.maintenance), 'Eating this keeps your weight the same'),
-    line(goal, calc.change ? signed(calc.change) : '0', who.goal === 'slow' || who.goal === 'fast' ? (calc.burn ? 'Smaller on training days, so you recover' : 'Largest on rest days') : null),
+    line('Your lifestyle', whole(calc.baseline), `Resting burn × ${calc.factor}: ${small(STEPS.find(([k]) => k === who.steps)[1])}`),
+    line('Workouts', signed(calc.burn), workouts ? workoutText(workouts) : 'The average of the week you had set up before'),
+    line('To stay the same', whole(calc.maintenance), 'Eating this keeps your weight the same'),
+    line(GOALS.find(([k]) => k === who.goal)[1], calc.change ? signed(calc.change) : '0', calc.change < 0 ? 'The average over rest days and workout days' : null),
     calc.offset !== 0 && line('Your adjustment', signed(calc.offset), 'From your weight trend'),
     calc.floored && line('Not below resting burn', whole(calc.calories), 'It came out lower, so it stops here'),
     line('Calories', whole(targets.calories), mark('calories') ?? (own.carbs != null ? 'Added up from the grams, because you set carbs' : 'Rounded to the nearest 10')),
     line('Protein', `${grams(targets.protein)} g`, mark('protein') ?? `${who.proteinPerKg} g for each kg`),
     line('Fat', `${grams(targets.fat)} g`, mark('fat') ?? `${who.fatPerKg} g for each kg`),
     line('Carbs', `${grams(targets.carbs)} g`, mark('carbs') ?? 'The calories that are left, to the nearest 5 g')),
-  h('p', { class: 'soft' }, 'Your sessions are already in here. Don’t add calories from a watch on top. Rounding can put the grams about 10 calories off the total. These are estimates, not medical advice.'));
+  h('p', { class: 'soft' }, 'Your workouts are already in here. Don’t add calories from a watch on top. Rounding can put the grams about 10 calories off the total. These are estimates, not medical advice.'));
 }
+const workoutText = ({ times, minutes, effort }) => (times ? `${times} a week, ${minutes} minutes, ${small(EFFORTS.find(([k]) => k === effort)[1])}, spread over 7 days` : 'None');
+// What a target does to the weight, roughly
+const weekText = (perDay) => { const kg = Math.abs(perDay) * 7 / KCAL_PER_KG; return kg < 0.05 ? 'Stay about the same weight' : `${perDay < 0 ? 'Lose' : 'Gain'} about ${grams(kg)} kg a week`; };
 
-// Sessions for a day or a weekday. Every change that makes sense is saved at once.
-function sessionEditor(profile, sessions, save) {
-  const list = h('ul', { class: 'sessions' });
-  const changed = guard(async (next, redraw = true) => {
-    sessions = next;
-    await save(sessions);
-    if (redraw) show();
-    if (!list.querySelector('[aria-invalid]')) { dirty = false; applyUpdate(); }
-  }, 'Not saved. Try again.');
-  const box = (i, key, label, name, wrong) => {
-    const input = h('input', { type: 'text', inputmode: key === 'name' ? null : 'decimal', autocomplete: 'off', maxlength: 40, value: sessions[i][key], 'aria-label': `${name} ${label.toLowerCase()}`, 'data-key': key, oninput: () => {
-      const value = key === 'name' ? input.value.trim().slice(0, 40) : readNumber(input.value);
-      const good = key === 'name' ? value : between(value, LIMITS[key]);
-      input[good ? 'removeAttribute' : 'setAttribute']('aria-invalid', 'true');
-      const li = input.closest('li');
-      li.querySelector('.error')?.remove();
-      if (!good) return li.append(h('p', { class: 'error', role: 'alert' }, `${wrong} It isn’t saved yet.`));
-      if (key === 'name') for (const el of li.querySelectorAll('[aria-label]')) el.setAttribute('aria-label', el.getAttribute('aria-label').replace(sessions[i].name, () => value));
-      changed(sessions.map((s, at) => (at === i ? { ...s, [key]: value } : s)), false);
-    } });
-    return h('label', {}, h('span', {}, label), input);
-  };
-  function show() {
-    list.replaceChildren(...(sessions.length ? sessions.map((s, i) => h('li', {},
-      h('div', { class: 'top' }, h('span', { class: 'name' }, s.custom ? 'Custom session' : s.name),
-        h('button', { type: 'button', class: 'x', 'aria-label': `Remove ${s.name}`, onclick: () => changed(sessions.filter((_, at) => at !== i)) }, 'Remove')),
-      s.custom && box(i, 'name', 'Name', s.name, 'Give it a name.'),
-      h('div', { class: 'two' },
-        box(i, 'minutes', 'Minutes', s.name, 'Enter minutes from 1 to 600.'),
-        box(i, 'met', 'Effort (MET)', s.name, 'Enter an effort from 1 to 20.'))))
-      : [h('li', { class: 'soft' }, 'Rest day. No sessions.')]));
-  }
-  show();
-  const plus = (s) => { if (sessions.length >= 6) return toast('Six sessions is the most for one day.'); changed([...sessions, s]); };
-  return h('div', {}, list,
-    h('div', { class: 'pick', role: 'group', 'aria-label': 'Quick picks' },
-      h('button', { type: 'button', onclick: () => changed([]) }, 'Rest'),
-      presetsOf(profile).map((p) => h('button', { type: 'button', onclick: () => plus({ name: p.name, met: p.met, minutes: p.minutes }) }, `+ ${p.name}`)),
-      h('button', { type: 'button', onclick: () => plus({ name: 'Custom', met: 5, minutes: 30, custom: true }) }, '+ Custom')),
-    h('p', { class: 'soft' }, 'Tap more than one for a double day. MET is how hard it is: 1 is sitting still, 3.5 is a brisk walk, 8 is running.'));
-}
-
-// The sessions and targets for one day.
-async function planScreen(date) {
-  let day = await planOn(date);
-  const { profile } = day;
-  if (!profile || !day.calc) return profile ? dayScreen(date) : profileScreen();
-  const past = date < dayKey();
+// The goal: one target, the same every day.
+async function goalScreen() {
+  let profile = await inTurn(settle);
+  if (!profile) return profileScreen();
+  let day;
   const top = h('div', { class: 'left', 'aria-live': 'polite' });
   const notes = h('div', {});
   const how = h('div', {});
-  const weekly = h('div', {});
-  const boxes = Object.fromEntries(NUMBERS.map((k) => [k, h('input', { name: k, type: 'text', inputmode: 'decimal', autocomplete: 'off', value: day.own[k] ?? '', oninput: () => preview() })]));
+  const need = h('p', { class: 'soft' });
+  const goals = h('div', { class: 'goals', role: 'group', 'aria-label': 'Goal' });
+  const boxes = Object.fromEntries(NUMBERS.map((k) => [k, h('input', { name: k, type: 'text', inputmode: 'decimal', autocomplete: 'off', value: profile.own?.[k] ?? '', oninput: () => preview() })]));
   const result = h('p', { class: 'soft', 'aria-live': 'polite' });
-  // A day that has ended is worked out again with what was true then, not with today's profile.
-  const again = (change) => (past ? makeDay(day.who, date, { ...day, ...change }) : dayFrom(profile, date, { ...day, ...change }));
-  const keep = async (next) => {
-    day = { profile, ...next };
-    const { profile: _, ...record } = day;
-    await db.putDay({ ...record, updatedAt: Date.now() });
-    show();
-  };
+  const keep = async (change) => { profile = await saveProfile(change); show(); };
   const readOwn = () => Object.fromEntries(NUMBERS.map((k) => [k, readNumber(boxes[k].value)]).filter(([, n]) => n != null));
   function preview() {
     const own = readOwn();
@@ -829,24 +784,38 @@ async function planScreen(date) {
     const { targets, short } = finish(day.calc, own);
     result.replaceChildren(short ? shortText({ short }) : `${whole(targets.calories)} calories: ${aimText(targets)}.${own.carbs != null ? ` Calories come from your grams because you set carbs.${own.calories != null ? ' The calories you typed aren’t used.' : ''}` : ''}${targets.calories < day.calc.resting ? ` That is below your resting burn of ${whole(day.calc.resting)}.` : ''}`);
   }
+  const pickGoal = (goal) => guard(async () => {
+    const cleared = ownKeys(profile.own).length > 0;
+    await keep({ goal, own: {} });
+    for (const k of NUMBERS) boxes[k].value = '';
+    clearErrors(form); preview(); dirty = false;
+    goals.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
+    toast(cleared ? 'Goal saved. Your own numbers were cleared.' : 'Goal saved for every day');
+  }, 'Not saved. Try again.');
   function show() {
-    const { targets } = day;
-    top.replaceChildren(h('p', { class: 'big' }, whole(targets.calories)), h('p', { class: 'bigword' }, 'calories'), h('p', { class: 'soft' }, dayTitle(day.sessions)),
+    day = dayFrom(profile, dayKey());
+    const { targets, calc } = day;
+    top.replaceChildren(h('p', { class: 'big' }, whole(targets.calories)), h('p', { class: 'bigword' }, 'calories every day'),
       h('div', { class: 'macros' }, MACROS.map(([k, label]) => h('div', {}, label, h('div', {}, h('b', {}, `${grams(targets[k])} g`))))),
       ...(ownText(day.own) ? [h('p', { class: 'soft mine' }, ownText(day.own))] : []));
     notes.replaceChildren(...[
       shortText(day),
-      day.calc.floored && ownKeys(day.own).length === 0 && 'This day came out below your resting burn, so the target stops there.',
-      targets.calories < day.calc.resting && `You set this below your resting burn of ${whole(day.calc.resting)}. That is very low, so go easy with it.`,
+      calc.floored && ownKeys(day.own).length === 0 && 'This goal came out below your resting burn, so the target stops there.',
+      targets.calories < calc.resting && `You set this below your resting burn of ${whole(calc.resting)}. That is very low, so go easy with it.`,
     ].filter(Boolean).map((text) => h('p', { class: 'note' }, text)));
-    how.replaceChildren(breakdown(day));
-    for (const k of NUMBERS) boxes[k].placeholder = grams(finish(day.calc)[`targets`][k]);
-    weekly.replaceChildren(...(day.custom && !past ? [h('button', { type: 'button', class: 'x', onclick: guard(async () => { await keep(again({ custom: false })); dirty = false; await refresh(); toast('Back to your weekly schedule'); }, 'Not saved. Try again.') }, 'Use my weekly schedule for this day')] : []));
-    reset.hidden = !Object.keys(day.own).length;
+    const stay = calc.maintenance + calc.offset;
+    need.textContent = `You use about ${whole(Math.round(stay / 50) * 50)} calories a day, averaged over your week. Pick what you want to do.`;
+    goals.replaceChildren(...GOALS.map(([key, name]) => {
+      const { calories } = dayFrom({ ...profile, goal: key, own: {} }, dayKey()).targets;
+      return h('button', { type: 'button', 'aria-pressed': String(key === profile.goal), onclick: pickGoal(key) }, h('span', {}, h('b', {}, name), h('small', {}, weekText(key === 'same' ? 0 : calories - stay))), h('span', {}, h('b', {}, whole(calories)), h('small', {}, 'calories')));
+    }));
+    how.replaceChildren(breakdown(day, profile.workouts));
+    for (const k of NUMBERS) boxes[k].placeholder = grams(finish(calc).targets[k]);
+    reset.hidden = !ownKeys(day.own).length;
     preview();
   }
   const reset = h('button', { class: 'btn', type: 'button', onclick: guard(async () => {
-    await keep(again({ own: {} }));
+    await keep({ own: {} });
     for (const k of NUMBERS) boxes[k].value = '';
     clearErrors(form); preview(); dirty = false;
     toast('Reset to calculated');
@@ -860,53 +829,53 @@ async function planScreen(date) {
     if (own.carbs != null) delete own.calories; // the grams decide
     if (own.calories === 0) return showError(form, 'calories', 'Enter more than 0 calories, or leave it empty.');
     const { targets, short } = finish(day.calc, own);
-    if (short) return showError(form, own.calories != null ? 'calories' : own.protein != null ? 'protein' : 'fat', `Not saved: carbs would go below zero. ${shortText({ short }).replace('this day’s target, so carbs are 0', 'the target')}`);
+    if (short) return showError(form, own.calories != null ? 'calories' : own.protein != null ? 'protein' : 'fat', `Not saved: carbs would go below zero. ${shortText({ short }).replace('your target, so carbs are 0', 'the target')}`);
     if (targets.calories > 20000) return showError(form, 'calories', 'That is more than 20,000 calories. Check the numbers.');
-    await keep(again({ own }));
+    await keep({ own });
     if (own.carbs != null) boxes.calories.value = '';
     preview(); dirty = false;
     toast(Object.keys(own).length ? 'Your numbers are saved' : 'Using the calculated numbers');
   }, 'Not saved. Try again.') },
-  h('p', { class: 'soft' }, 'For this day only. Leave a box empty to use the calculated number shown in it. Carbs fill what is left, unless you set them too.'),
+  h('p', { class: 'soft' }, 'For every day. Leave a box empty to use the calculated number shown in it. Carbs fill what is left, unless you set them too.'),
   h('div', { class: 'two' }, h('label', {}, h('span', {}, 'Calories'), boxes.calories), ...[['protein', 'Protein (g)'], ['fat', 'Fat (g)'], ['carbs', 'Carbs (g)']].map(([k, label]) => h('label', {}, h('span', {}, label), boxes[k]))),
   result,
   h('button', { class: 'btn main', type: 'submit' }, 'Save my numbers'), reset);
-  const editor = sessionEditor(profile, day.sessions, (sessions) => keep(again({ sessions, custom: true })));
   show();
-  const near = (by) => shiftDay(date, by);
-  const canGoBack = near(-1) >= dayKey() || (await db.getDay(near(-1)))?.calc;
   return [
-    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, `${dayName(date)}’s Targets`.replace(/^(\w{3}, .*)’s/, '$1:')), h('p', { class: 'soft' }, longDay(date)), top),
+    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Your Goal'), top),
+    !profile.workouts && h('p', { class: 'note' }, 'This uses the average of the week you had set up before. ', h('a', { href: '#profile' }, 'Answer a few questions')),
     notes,
-    h('section', {}, h('h2', {}, 'Sessions'), editor, weekly),
-    h('section', {}, h('details', { class: 'fold', open: Object.keys(day.own).length > 0 }, h('summary', { class: 'open' }, 'Set your own numbers'), form),
-      h('details', { class: 'fold' }, h('summary', { class: 'open' }, 'How this was calculated'), how),
-      !past && h('a', { class: 'open', href: `#dayplan/${date}` }, 'Plan my meals'),
-      h('a', { class: 'open', href: '#week' }, 'Weekly schedule'), h('a', { class: 'open', href: '#profile' }, 'Your profile')),
-    h('div', { class: 'btns pair' }, canGoBack ? h('a', { class: 'btn', href: `#plan/${near(-1)}` }, dayName(near(-1))) : null, near(1) <= lastDay() && h('a', { class: 'btn', href: `#plan/${near(1)}` }, near(1) === shiftDay(dayKey(), 1) ? 'Tomorrow' : dayName(near(1)))),
+    h('section', {}, need, goals),
+    h('section', {}, h('details', { class: 'fold' }, h('summary', { class: 'open' }, 'How this was calculated'), how),
+      h('details', { class: 'fold', open: ownKeys(profile.own).length > 0 }, h('summary', { class: 'open' }, 'Set your own numbers'), form),
+      h('a', { class: 'open', href: '#profile' }, 'Your profile')),
+    h('div', { class: 'dock' }, h('a', { class: 'btn main', href: '#today' }, 'Go to Today')),
   ];
 }
 
 async function profileScreen() {
   const profile = await inTurn(settle);
-  const p = profile ?? { goal: 'slow', steps: 'unknown', proteinPerKg: PER_KG.protein, fatPerKg: PER_KG.fat };
-  const chosen = { male: p.male, goal: p.goal, steps: p.steps };
-  const choice = (key, label, list) => {
+  const p = profile ?? { proteinPerKg: PER_KG.protein, fatPerKg: PER_KG.fat };
+  const was = p.workouts ?? { minutes: 60, effort: 'medium' };
+  const chosen = { male: p.male, steps: p.steps === 'unknown' ? 'mid' : p.steps, times: was.times, minutes: was.minutes, effort: was.effort };
+  const choice = (key, label, list, note) => {
     const box = h('div', { class: 'pick', role: 'group', 'aria-label': label }, list.map(([value, name]) => h('button', { type: 'button', 'aria-pressed': String(chosen[key] === value), onclick: () => {
       chosen[key] = value; dirty = true;
       [...box.children].forEach((b, i) => b.setAttribute('aria-pressed', String(list[i][0] === value)));
       box.parentElement.querySelector('.error')?.remove();
+      training.hidden = !chosen.times;
     } }, name)));
-    return h('div', { class: 'field', 'data-field': key }, h('span', {}, label), box);
+    return h('div', { class: 'field', 'data-field': key }, h('span', {}, label), box, note && h('small', {}, note));
   };
   const save = guard(async (event) => {
     event.preventDefault();
     clearErrors(form);
-    if (chosen.male == null) {
-      const box = form.querySelector('[data-field=male]');
-      box.append(h('p', { class: 'error', role: 'alert' }, 'Choose one. The formula needs it.'));
-      return box.querySelector('button').focus();
-    }
+    const ask = (key, text) => {
+      const box = form.querySelector(`[data-field=${key}]`);
+      box.append(h('p', { class: 'error', role: 'alert' }, text));
+      box.querySelector('button').focus();
+    };
+    if (chosen.male == null) return ask('male', 'Choose one. The formula needs it.');
     const born = form.elements.born.value;
     if (!isDay(born) || !between(ageOn(born, dayKey()), LIMITS.age)) return showError(form, 'born', isDay(born) && ageOn(born, dayKey()) < 18 ? 'These sums are only for adults, 18 and over.' : 'Enter your date of birth.');
     const wants = { cm: 'your height in cm, like 175', kg: 'your weight in kg, like 80.5', bodyfat: 'body fat as a percentage from 3 to 60, or leave it empty', proteinPerKg: 'protein from 0.5 to 4 g per kg', fatPerKg: 'fat from 0.3 to 3 g per kg' };
@@ -914,70 +883,37 @@ async function profileScreen() {
     for (const [key, what] of Object.entries(wants)) {
       const n = readNumber(form.elements[key].value);
       if (key === 'bodyfat' && n === null) { numbers[key] = null; continue; }
-      if (!between(n, LIMITS[key])) { form.querySelector('details').open ||= key.endsWith('PerKg'); return showError(form, key, `Enter ${what}.`); }
+      if (!between(n, LIMITS[key])) { form.querySelector('details').open ||= !['cm', 'kg'].includes(key); return showError(form, key, `Enter ${what}.`); }
       numbers[key] = n;
     }
-    await saveProfile({ ...chosen, born, ...numbers });
+    if (chosen.steps == null) return ask('steps', 'Choose the one that is closest.');
+    if (chosen.times == null) return ask('times', 'Choose how many, or 0.');
+    const { male, steps, times, minutes, effort } = chosen;
+    await saveProfile({ male, steps, born, ...numbers, workouts: { times, minutes, effort } });
     dirty = false;
-    toast(profile ? 'Profile saved. Past days stay as they were.' : 'Saved. Now set your usual week.');
-    location.hash = profile ? '#settings' : '#week';
+    toast(profile ? 'Profile saved. Past days stay as they were.' : 'Saved. Now pick your goal.');
+    location.hash = '#goal';
   }, 'Profile not saved. Try again.');
+  const training = h('div', { class: 'picks', hidden: !chosen.times },
+    choice('minutes', 'How long is a usual workout, in minutes?', LENGTHS.map((n) => [n, String(n)])),
+    choice('effort', 'How hard is it, mostly?', EFFORTS, 'Easy is like a brisk walk, medium like lifting weights, hard like running or a match.'));
   const form = h('form', { novalidate: true, onsubmit: save },
+    h('h2', {}, 'About you'),
     choice('male', 'Sex (for the formula)', [[true, 'Male'], [false, 'Female']]),
     h('label', {}, h('span', {}, 'Date of birth'), h('input', { name: 'born', type: 'date', value: p.born, max: dayKey(), min: '1900-01-01' })),
     h('div', { class: 'two' }, numberField('Height', 'cm', p.cm, '(cm)'), numberField('Weight', 'kg', p.kg, '(kg)')),
-    numberField('Body fat', 'bodyfat', p.bodyfat, '(%, optional)'),
-    choice('goal', 'Goal', GOALS),
-    choice('steps', 'Average steps a day', STEPS),
-    h('details', { class: 'fold' }, h('summary', { class: 'open' }, 'Protein and fat per kg'),
-      h('div', { class: 'two' }, numberField('Protein', 'proteinPerKg', p.proteinPerKg, '(g per kg)'), numberField('Fat', 'fatPerKg', p.fatPerKg, '(g per kg)'))),
-    h('button', { class: 'btn main', type: 'submit' }, 'Save profile'));
+    h('h2', {}, 'Your lifestyle'),
+    choice('steps', 'Apart from workouts, what is a normal day like?', STEPS.filter(([k]) => k !== 'unknown'), 'Roughly under 5,000 steps, 5,000 to 10,000, or over 10,000.'),
+    choice('times', 'How many workouts do you do in a week?', TIMES.map((n) => [n, String(n)])),
+    training,
+    h('details', { class: 'fold' }, h('summary', { class: 'open' }, 'More options'),
+      h('div', { class: 'picks' }, numberField('Body fat', 'bodyfat', p.bodyfat, '(%, only to compare)'),
+        h('div', { class: 'two' }, numberField('Protein', 'proteinPerKg', p.proteinPerKg, '(g per kg)'), numberField('Fat', 'fatPerKg', p.fatPerKg, '(g per kg)')))),
+    h('button', { class: 'btn main', type: 'submit' }, 'Work out my calories'));
   return [
-    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Your Profile'), h('p', { class: 'soft' }, 'Used to work out your targets. It stays on this phone and in the backups you export.')),
+    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Your Profile'), h('p', { class: 'soft' }, 'A few questions to work out your average calories. It stays on this phone and in the backups you export.')),
     profile?.offset ? h('p', { class: 'note' }, `Your targets include ${signed(profile.offset)} calories a day from your weight trend. `, h('button', { class: 'x', type: 'button', onclick: guard(async () => { await saveProfile({ offset: 0, since: dayKey() }); toast('Adjustment removed'); refresh(); }, 'Not saved. Try again.') }, 'Remove it')) : null,
     form,
-  ];
-}
-
-const sessionsText = (sessions) => (sessions.length ? sessions.map((s) => `${s.name}, ${grams(s.minutes)} min`).join('; ') : 'Rest');
-async function weekScreen(which) {
-  const profile = await inTurn(settle);
-  if (!profile) return profileScreen();
-  if (WEEKDAYS[which]) {
-    const save = async (sessions) => saveProfile({ week: { ...(await db.getSetting('profile')).week, [which]: sessions } });
-    return [h('div', { class: 'head' }, h('h1', { tabindex: -1 }, WEEKDAYS[which]), h('p', { class: 'soft' }, `What you usually do on a ${WEEKDAYS[which]}. Days you changed yourself stay as they are.`)),
-      sessionEditor(profile, profile.week[which] ?? [], save)];
-  }
-  const order = [1, 2, 3, 4, 5, 6, 0]; // starts on Monday
-  const today = dayKey();
-  const caloriesOn = (n) => dayFrom(profile, shiftDay(today, (n - toDate(today).getDay() + 7) % 7), null).targets.calories;
-  const presets = presetsOf(profile);
-  const form = h('form', { novalidate: true, onsubmit: guard(async (event) => {
-    event.preventDefault();
-    clearErrors(form);
-    const next = {};
-    for (const p of presets) {
-      next[p.id] = {};
-      for (const [key, wrong] of [['minutes', 'Enter minutes from 1 to 600.'], ['met', 'Enter an effort from 1 to 20.']]) {
-        const n = readNumber(form.elements[`${p.id}-${key}`].value);
-        if (!between(n, LIMITS[key])) return showError(form, `${p.id}-${key}`, wrong);
-        next[p.id][key] = n;
-      }
-    }
-    await saveProfile({ presets: next });
-    dirty = false;
-    toast('Quick picks saved');
-  }, 'Not saved. Try again.') },
-  h('p', { class: 'soft' }, 'What each quick pick starts with. Sessions already in your week don’t change.'),
-  presets.map((p) => h('div', { class: 'field' }, h('span', {}, p.name), h('div', { class: 'two' }, numberField('Minutes', `${p.id}-minutes`, p.minutes), numberField('Effort (MET)', `${p.id}-met`, p.met)))),
-  h('button', { class: 'btn main', type: 'submit' }, 'Save quick picks'));
-  return [
-    h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Weekly Schedule'), h('p', { class: 'soft' }, 'Your usual week. You can still change any single day from Today.')),
-    h('ul', { class: 'list days' }, order.map((n) => h('li', {}, h('a', { href: `#week/${n}` },
-      h('span', {}, h('span', { class: 'name' }, WEEKDAYS[n]), h('div', { class: 'detail' }, sessionsText(profile.week[n] ?? []))),
-      h('span', { class: 'cal' }, whole(caloriesOn(n)), h('small', {}, 'calories')))))),
-    h('a', { class: 'btn main', style: 'margin:1rem 0', href: `#dayplan/${dayKey()}` }, 'Plan my meals for today'),
-    h('details', { class: 'fold' }, h('summary', { class: 'open' }, 'Change the quick picks'), form),
   ];
 }
 
@@ -2169,7 +2105,7 @@ function plannedToday(plan, entries, targets, next) {
 async function dayPlanScreen(date) {
   const found = await mealPlan(date);
   const { plan, entries, wish, eaten, with: what } = found;
-  let { day, targets } = found; // both change when the training does
+  const { targets } = found;
   if (!targets?.calories) return noTargets('Plan My Meals', 'A plan is made to fit your day');
   const started = entries.length > 0; // a plan is made before the day starts, not halfway through
   const make = guard(async (event) => {
@@ -2197,38 +2133,12 @@ async function dayPlanScreen(date) {
   const near = (by) => shiftDay(date, by);
   const days = h('div', { class: 'btns pair' }, near(-1) >= dayKey() && h('a', { class: 'btn', href: `#dayplan/${near(-1)}` }, dayLabel(near(-1))), near(1) <= lastDay() && h('a', { class: 'btn', href: `#dayplan/${near(1)}` }, dayLabel(near(1))));
 
-  // What the owner will train that day. It changes this day only, and the targets follow at once.
-  const trainingTitle = h('span', {});
-  const trainingNotes = h('div', {});
-  const setTraining = async (change) => {
-    const { profile } = day;
-    day = { profile, ...dayFrom(profile, date, { ...day, ...change }) };
-    targets = day.targets;
-    const { profile: _, ...record } = day;
-    await db.putDay({ ...record, updatedAt: Date.now() });
-    showTargets();
-  };
-  const training = day.calc && h('div', {}, sessionEditor(day.profile, day.sessions, (sessions) => setTraining({ sessions, custom: true })), trainingNotes);
-  const showTraining = () => {
-    trainingTitle.textContent = `Training: ${day.calc ? small(dayTitle(day.sessions)) : ''}`;
-    trainingNotes.replaceChildren(...[
-      ownText(day.own) && h('p', { class: 'note' }, `${ownText(day.own)}. Training doesn’t change numbers you set yourself. `, h('a', { href: `#plan/${date}` }, 'Change them')),
-      shortText(day) && h('p', { class: 'note' }, shortText(day)),
-      day.custom ? h('button', { type: 'button', class: 'x', onclick: guard(async () => { await setTraining({ custom: false }); dirty = false; await refresh(); toast('Back to your weekly schedule'); }, 'Not saved. Try again.') }, 'Use my weekly schedule for this day')
-        : h('p', { class: 'soft' }, 'This is from your weekly schedule. Changes here are for this day only.'),
-    ].filter(Boolean));
-  };
-  let showTargets = showTraining;
-
-  const aim = h('p', { class: 'soft', 'aria-live': 'polite' });
+  const aim = h('p', { class: 'soft' }, `A full day to fit ${whole(targets.calories)} calories. ${aimText(targets)}.`);
   if (!plan) {
-    showTargets = () => { showTraining(); aim.textContent = `${day.calc ? `${dayTitle(day.sessions)}. ` : ''}A full day to fit ${whole(targets.calories)} calories. ${aimText(targets)}.`; };
-    showTargets();
     return [
       h('div', { class: 'head' }, h('h1', { tabindex: -1 }, mealsTitle(date)), aim),
       started ? h('p', { class: 'note' }, 'You’ve already logged food for this day. A plan covers a whole day, so make one before you start eating. You can plan tomorrow now.')
-        : h('div', { class: 'wishes' }, h('section', {}, h('h2', {}, 'Training'), training || h('a', { class: 'open', href: '#profile' }, 'Set up targets that follow your training')),
-          h('section', {}, h('h2', {}, 'How many meals'), pick, h('p', { class: 'soft' }, 'With 5 or 6, one or two are smaller.')), h('section', {}, quick)),
+        : h('div', { class: 'wishes' }, h('section', {}, h('h2', {}, 'How many meals'), pick, h('p', { class: 'soft' }, 'With 5 or 6, one or two are smaller.')), h('section', {}, quick)),
       !started && h('div', { style: 'margin-top:1.25rem;border-top:1px solid var(--line)' }, h('a', { class: 'open', href: '#powder' }, 'Your protein powder'), h('a', { class: 'open', href: '#settings/suggest' }, 'Foods to leave out')),
       days,
       started ? date === dayKey() && h('div', { class: 'dock' }, h('a', { class: 'btn main', href: '#suggest' }, 'Suggest one meal')) : h('div', { class: 'dock' }, h('button', { class: 'btn main', type: 'button', onclick: make }, 'Make my plan')),
@@ -2246,26 +2156,21 @@ async function dayPlanScreen(date) {
     await refresh(); window.scrollTo(0, 0); toast('Portions changed to fit');
   }, 'Not changed. Try again.') }, 'Refit portions');
   const dock = h('div', { class: 'dock' });
-  showTargets = () => {
-    showTraining();
-    const gap = Math.round(total.calories - targets.calories);
-    const short = targets.protein == null ? 0 : Math.round(targets.protein - total.protein);
-    const old = !sameNumbers(plan.targets, targets);
-    again.classList.toggle('main', !old);
-    dock.replaceChildren(again, ...(old ? [fit] : [])); // in reach however far down the training is
-    const off = [Math.abs(gap) > targets.calories * 0.05 && `${whole(Math.abs(gap))} calories ${gap < 0 ? 'under' : 'over'}`, short > targets.protein * 0.05 && `${short} g short on protein`].filter(Boolean);
-    top.replaceChildren(
-        h('div', { class: 'leftrow' }, h('div', {}, h('p', { class: 'big' }, whole(total.calories)), h('p', { class: 'bigword' }, 'calories planned')), h('p', { class: 'soft' }, `Target ${whole(targets.calories)}`)),
-        h('div', { class: 'macros' }, MACROS.map(([k, label]) => h('div', {}, label, h('div', {}, h('b', {}, whole(total[k])), h('span', {}, targets[k] ? ` / ${whole(targets[k])} g` : ' g'))))));
-    notes.replaceChildren(...[
-      old && h('div', { class: 'note' }, h('p', {}, `Your targets for this day have changed since you made this plan. It is now ${whole(Math.abs(gap))} calories ${gap < 0 ? 'under' : 'over'}.`)),
-      !old && off.length > 0 && h('p', { class: 'note' }, `This is the closest these meals get: ${off.join(' and ')}.${gap < 0 && plan.meals.length < 6 && !started ? ' More meals in the day would fit better.' : ''}`),
-    ].filter(Boolean));
-  };
-  showTargets();
+  const gap = Math.round(total.calories - targets.calories);
+  const short = targets.protein == null ? 0 : Math.round(targets.protein - total.protein);
+  const old = !sameNumbers(plan.targets, targets);
+  again.classList.toggle('main', !old);
+  dock.replaceChildren(again, ...(old ? [fit] : []));
+  const off = [Math.abs(gap) > targets.calories * 0.05 && `${whole(Math.abs(gap))} calories ${gap < 0 ? 'under' : 'over'}`, short > targets.protein * 0.05 && `${short} g short on protein`].filter(Boolean);
+  top.replaceChildren(
+      h('div', { class: 'leftrow' }, h('div', {}, h('p', { class: 'big' }, whole(total.calories)), h('p', { class: 'bigword' }, 'calories planned')), h('p', { class: 'soft' }, `Target ${whole(targets.calories)}`)),
+      h('div', { class: 'macros' }, MACROS.map(([k, label]) => h('div', {}, label, h('div', {}, h('b', {}, whole(total[k])), h('span', {}, targets[k] ? ` / ${whole(targets[k])} g` : ' g'))))));
+  notes.replaceChildren(...[
+    old && h('div', { class: 'note' }, h('p', {}, `Your targets for this day have changed since you made this plan. It is now ${whole(Math.abs(gap))} calories ${gap < 0 ? 'under' : 'over'}.`)),
+    !old && off.length > 0 && h('p', { class: 'note' }, `This is the closest these meals get: ${off.join(' and ')}.${gap < 0 && plan.meals.length < 6 && !started ? ' More meals in the day would fit better.' : ''}`),
+  ].filter(Boolean));
   return [
     h('div', { class: 'head' }, h('h1', { tabindex: -1 }, mealsTitle(date)), top),
-    training && h('details', { class: 'fold' }, h('summary', { class: 'open' }, trainingTitle), training),
     notes,
     h('ul', { class: 'list items planned' }, plan.meals.map((m, at) => { const n = totalOf([m]); const done = eaten(m); return h('li', { class: done ? 'done' : null },
       h('a', { href: `#planned/${date}/${at}` }, h('span', {}, h('span', { class: 'name' }, m.name), h('div', { class: 'detail' }, plannedText(m)), h('div', { class: 'macro' }, wholeLine(n))), h('span', { class: 'cal' }, whole(n.calories), h('small', {}, 'calories'))),
@@ -2822,11 +2727,11 @@ async function settingsScreen() {
   return [
     h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Settings')),
     installNote(),
-    profile ? h('section', {}, h('h2', {}, 'Daily targets'), h('p', { class: 'soft' }, 'Worked out from your profile and how hard each day is.'),
-      h('a', { class: 'open', href: `#plan/${dayKey()}` }, 'Today’s targets'), h('a', { class: 'open', href: '#week' }, 'Weekly schedule'),
+    profile ? h('section', {}, h('h2', {}, 'Daily target'), h('p', { class: 'soft' }, 'The same every day, from your profile and your goal.'),
+      h('a', { class: 'open', href: '#goal' }, `Your goal: ${small(GOALS.find(([k]) => k === profile.goal)[1])}`),
       h('a', { class: 'open', href: '#profile' }, 'Your profile'), h('a', { class: 'open', href: '#weight' }, `Weight${lately.kg ? `: ${kilos(lately.kg)} on average` : ''}`))
-      : h('section', {}, h('h2', {}, 'Daily targets'), h('p', { class: 'soft' }, 'Have them worked out from how hard your day is, or enter the grams yourself.'),
-        h('a', { class: 'btn', style: 'margin-top:.875rem', href: '#profile' }, 'Work out my targets for me'), form),
+      : h('section', {}, h('h2', {}, 'Daily targets'), h('p', { class: 'soft' }, 'Have them worked out from a few questions, or enter the grams yourself.'),
+        h('a', { class: 'btn', style: 'margin-top:.875rem', href: '#profile' }, 'Work out my calories for me'), form),
     h('section', {}, h('h2', {}, 'Colours'), h('p', { class: 'soft' }, 'Tap one to change the whole app. Light or dark follows your phone.'), colours),
     h('section', { id: 'leaveout' }, h('h2', {}, 'Meal ideas and plans'),
       h('p', { class: 'soft' }, 'Turn off restaurants you never go to.'), places,
@@ -2857,7 +2762,7 @@ const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platfor
 async function exportBackup() {
   const profile = await inTurn(settle);
   const [entries, meals, scanned, targets, leaveOut, days, weights, plans, powder, cheat, supplements, taken] = await Promise.all([db.allEntries(), db.allMeals(), db.allScanned(), db.getSetting('targets'), db.getSetting('leaveOut'), db.allDays(), db.allWeights(), db.allPlans(), db.getSetting('powder'), db.getSetting('cheat'), db.getSetting('supplements'), db.getSetting('taken')]);
-  const data = { app: APP, format: 12, exportedAt: new Date().toISOString(), targets: targets ?? null, leaveOut: leaveOut ?? null, profile: profile ?? null, entries, meals, scanned, days, weights, plans, powder: powder ?? null, cheat: cheat ?? null, supplements: supplements ?? null, taken: taken ?? null };
+  const data = { app: APP, format: 13, exportedAt: new Date().toISOString(), targets: targets ?? null, leaveOut: leaveOut ?? null, profile: profile ?? null, entries, meals, scanned, days, weights, plans, powder: powder ?? null, cheat: cheat ?? null, supplements: supplements ?? null, taken: taken ?? null };
   const file = new File([JSON.stringify(data, null, 2)], `calorie-backup-${dayKey()}.json`, { type: 'application/json' });
   let shared = false;
   // iPhone Home Screen apps save files most reliably from the share sheet ("Save to Files").
@@ -2946,6 +2851,7 @@ const cleanSessions = (list) => (Array.isArray(list) ? list : []).slice(0, 6).ma
   const name = cleanText(s?.name, 40);
   return name && between(s.met, LIMITS.met) && between(s.minutes, LIMITS.minutes) ? { name, met: s.met, minutes: s.minutes, ...(s.custom === true && { custom: true }) } : null;
 }).filter(Boolean);
+const cleanOwn = (own) => Object.fromEntries(NUMBERS.filter((k) => cleanNumber(own?.[k]) != null).map((k) => [k, own[k]]));
 // The parts of a profile the sums use; null if one of them can't be right.
 function cleanWho(w) {
   if (!w || typeof w.male !== 'boolean' || !['cm', 'kg', 'proteinPerKg', 'fatPerKg'].every((k) => between(w[k], LIMITS[k]))) return null;
@@ -2956,8 +2862,9 @@ function cleanProfile(p) {
   const who = cleanWho(p);
   if (!who || !isDay(p.born) || !between(ageOn(p.born, dayKey()), LIMITS.age)) return null;
   const day = (d) => (isDay(d) && d <= dayKey() ? d : dayKey());
-  const presets = Object.fromEntries(PRESETS.filter(([k]) => between(p.presets?.[k]?.met, LIMITS.met) && between(p.presets[k].minutes, LIMITS.minutes)).map(([k]) => [k, { met: p.presets[k].met, minutes: p.presets[k].minutes }]));
-  return { ...who, born: p.born, week: Object.fromEntries(WEEKDAYS.map((_, i) => [i, cleanSessions(p.week?.[i])])), presets, since: day(p.since), settled: day(p.settled), ...(isDay(p.asked) && { asked: p.asked }), updatedAt: cleanTime(p.updatedAt) };
+  const w = p.workouts; // these three are new in format 13; without them the week from before is used
+  const workouts = w && TIMES.includes(w.times) && LENGTHS.includes(w.minutes) && EFFORTS.some(([k]) => k === w.effort) && { times: w.times, minutes: w.minutes, effort: w.effort };
+  return { ...who, born: p.born, week: Object.fromEntries(WEEKDAYS.map((_, i) => [i, cleanSessions(p.week?.[i])])), own: cleanOwn(p.own), ...(workouts && { workouts }), since: day(p.since), settled: day(p.settled), ...(isDay(p.flat) && { flat: day(p.flat) }), ...(isDay(p.asked) && { asked: p.asked }), updatedAt: cleanTime(p.updatedAt) };
 }
 // A day keeps its own results, so they are read back as they were and not worked out again.
 function cleanDay(d) {
@@ -2966,7 +2873,7 @@ function cleanDay(d) {
   const calc = numbers(d?.calc, ['resting', 'factor', 'baseline', 'burn', 'maintenance', 'change', 'offset', 'calories', 'protein', 'fat']);
   const targets = numbers(d?.targets, NUMBERS);
   if (!who || !isDay(d.date) || !between(d.who.age, LIMITS.age) || !calc || !targets || NUMBERS.some((k) => targets[k] < 0)) return null;
-  const own = Object.fromEntries(NUMBERS.filter((k) => cleanNumber(d.own?.[k]) != null).map((k) => [k, d.own[k]]));
+  const own = cleanOwn(d.own);
   return { date: d.date, who: { ...who, age: d.who.age }, sessions: cleanSessions(d.sessions), custom: d.custom === true, own, calc: { ...calc, check: cleanNumber(d.calc.check), floored: d.calc.floored === true }, targets, short: cleanNumber(d.short) ?? 0, updatedAt: cleanTime(d.updatedAt) };
 }
 const cleanWeight = (w) => (isDay(w?.date) && w.date <= dayKey() && between(w.kg, LIMITS.kg) ? { date: w.date, kg: w.kg, updatedAt: cleanTime(w.updatedAt) } : null);
@@ -3000,7 +2907,7 @@ async function importBackup(file) {
   if (data?.app !== APP || !Array.isArray(data.entries)) {
     return toast('That isn’t a Calorie Tracker backup. Nothing was changed.');
   }
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].includes(data.format)) return toast('That backup is from a newer version. Go online, reopen the app, then try again.');
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].includes(data.format)) return toast('That backup is from a newer version. Go online, reopen the app, then try again.');
   const entries = data.entries.map(cleanEntry).filter(Boolean);
   const givenMeals = Array.isArray(data.meals) ? data.meals : []; // backups from version 1 have none
   const meals = givenMeals.map(cleanMeal).filter(Boolean);
@@ -3069,16 +2976,15 @@ async function draw() {
     else if (route === 'restaurants') { tab = 'meals'; page = await restaurantsScreen(); up = '#meal'; }
     else if (route === 'meal' || route === 'meals') { tab = route === 'meal' && draft?.logged ? dayTab(draft.date) : 'meals'; up = route === 'meal' && draft ? draft.back : null; page = up ? await mealScreen() : await mealsScreen(); }
     else if (route === 'settings') { page = await settingsScreen(); up = arg === 'suggest' ? (/^#dayplan\//.test(previous) ? previous : '#suggest') : null; }
-    else if (route === 'plan' && isDay(arg)) { tab = dayTab(arg); page = await planScreen(arg); up = dayHref(arg); }
+    else if (route === 'goal') { tab = 'settings'; page = await goalScreen(); up = '#settings'; }
     else if (['dayplan', 'swap', 'planned'].includes(route) && isDay(arg)) {
       tab = 'today';
       page = arg < dayKey() ? await dayScreen(arg) : route === 'swap' ? await swapScreen(arg, Number(arg2)) : route === 'planned' ? await plannedScreen(arg, Number(arg2)) : await dayPlanScreen(arg);
-      up = route === 'dayplan' ? (/^#(plan\/|day\/|week$|settings$)/.test(previous) ? previous : '#today') : route === 'planned' && ['#today', '', `#day/${arg}`].includes(previous) ? dayHref(arg) : `#dayplan/${arg}`;
+      up = route === 'dayplan' ? (/^#(day\/|settings$)/.test(previous) ? previous : '#today') : route === 'planned' && ['#today', '', `#day/${arg}`].includes(previous) ? dayHref(arg) : `#dayplan/${arg}`;
     }
     else if (route === 'supplements') { const from = /^#(settings$|day\/)/.test(previous) ? previous : '#today'; tab = from === '#settings' ? 'settings' : from === '#today' ? 'today' : dayTab(from.slice(5)); page = await supplementsScreen(); up = from; }
     else if (route === 'powder') { tab = 'settings'; page = await powderScreen(); up = /^#dayplan\//.test(previous) ? previous : '#settings'; }
-    else if (route === 'profile') { tab = 'settings'; page = await profileScreen(); up = /^#plan\//.test(previous) ? previous : '#settings'; }
-    else if (route === 'week') { tab = 'settings'; page = await weekScreen(arg); up = arg ? '#week' : /^#plan\//.test(previous) ? previous : '#settings'; }
+    else if (route === 'profile') { tab = 'settings'; page = await profileScreen(); up = previous === '#goal' ? previous : '#settings'; }
     else if (route === 'weight') { const fromSettings = previous === '#settings'; tab = fromSettings ? 'settings' : 'today'; page = await weightScreen(); up = fromSettings ? '#settings' : '#today'; }
     else if (route === 'day' && isDay(arg)) { if (previous === '#history') daysFrom = 'history'; else if (['#today', ''].includes(previous)) daysFrom = 'today'; tab = dayTab(arg); page = await dayScreen(arg); up = `#${daysFrom}`; }
     else {

@@ -1,10 +1,12 @@
 // Works out a day's targets, and whether the weight trend fits them. Only sums: nothing here reads or saves anything,
 // so tests/test.cjs can check it on its own. Dates are texts like 2026-12-26. Nothing is rounded before the end.
 
-// Quick picks: [id, name, MET, minutes]. MET is how hard it is: 1 is sitting still.
-export const PRESETS = [['light', 'Light', 3.5, 45], ['strength', 'Strength', 5, 50], ['sprints', 'Sprints + conditioning', 8, 35], ['match', 'Match', 8.3, 80]];
+// Workouts: how many a week, how long, and how hard: [id, name, MET]. MET is how hard it is: 1 is sitting still.
+export const TIMES = [0, 1, 2, 3, 4, 5, 6, 7];
+export const LENGTHS = [30, 45, 60, 90];
+export const EFFORTS = [['easy', 'Easy', 3.5], ['medium', 'Medium', 5], ['hard', 'Hard', 8]];
 export const GOALS = [['slow', 'Lean slowly'], ['fast', 'Lean faster'], ['same', 'Maintain'], ['gain', 'Gain']];
-export const STEPS = [['low', 'Under 5,000', 1.39], ['mid', '5,000 to 10,000', 1.45], ['high', 'Over 10,000', 1.52], ['unknown', 'Not sure', 1.45]];
+export const STEPS = [['low', 'Mostly sitting', 1.39], ['mid', 'On my feet some of the day', 1.45], ['high', 'On my feet most of the day', 1.52], ['unknown', 'Not sure', 1.45]];
 export const PER_KG = { protein: 1.87, fat: 0.8 };
 // What makes sense to type: [least, most]
 export const LIMITS = { age: [18, 100], cm: [120, 230], kg: [35, 300], bodyfat: [3, 60], proteinPerKg: [0.5, 4], fatPerKg: [0.3, 3], met: [1, 20], minutes: [1, 600] };
@@ -34,13 +36,11 @@ export function goalChange(goal, burn) {
 }
 
 // who: { male, age, cm, kg, bodyfat, steps, goal, proteinPerKg, fatPerKg, offset }
-export function calculate(who, sessions) {
+const work = (who, burn, change) => {
   const resting = restingBurn(who);
   const factor = (STEPS.find(([k]) => k === who.steps) ?? STEPS[3])[2];
   const baseline = resting * factor;
-  const burn = sessions.reduce((sum, s) => sum + sessionBurn(s, who.kg), 0);
   const maintenance = baseline + burn;
-  const change = goalChange(who.goal, burn);
   const calories = to(maintenance + change + who.offset, 10);
   const floored = calories < resting; // never below resting burn unless the owner sets it
   return {
@@ -48,7 +48,21 @@ export function calculate(who, sessions) {
     calories: floored ? Math.ceil(resting / 10) * 10 : calories,
     protein: to(who.proteinPerKg * who.kg, 5), fat: to(who.fatPerKg * who.kg, 5),
   };
+};
+const burnOf = (who, sessions) => sessions.reduce((sum, s) => sum + sessionBurn(s, who.kg), 0);
+// One day by itself, which is how it went up to version 34. Only used for days from then.
+export function calculate(who, sessions) {
+  const burn = burnOf(who, sessions);
+  return work(who, burn, goalChange(who.goal, burn));
 }
+// The same target for every day: the average of a week. week: 7 lists of sessions.
+export function calculateWeek(who, week) {
+  const burns = week.map((sessions) => burnOf(who, sessions));
+  const average = (list) => list.reduce((a, b) => a + b, 0) / 7;
+  return work(who, average(burns), average(burns.map((burn) => goalChange(who.goal, burn))));
+}
+// The answers about workouts, as such a week
+export const weekOf = ({ times, minutes, effort }) => Array.from({ length: 7 }, (_, i) => (i < times ? [{ met: EFFORTS.find(([k]) => k === effort)[2], minutes }] : []));
 
 // Puts the owner's own numbers in and works out the rest. Carbs take what is left, from the rounded numbers;
 // if carbs are set too, calories come from the grams instead. short: calories by which protein and fat don't fit.

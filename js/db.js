@@ -72,7 +72,6 @@ export const putScanned = (food) => run('scanned', 'readwrite', (tx) => { tx.obj
 const byDate = (list) => list.sort((a, b) => (a.date < b.date ? -1 : 1));
 export const getDay = (date) => run('days', 'readonly', (tx) => tx.objectStore('days').get(date));
 export const allDays = async () => byDate(await run('days', 'readonly', (tx) => tx.objectStore('days').getAll()));
-export const putDay = (day) => run('days', 'readwrite', (tx) => { tx.objectStore('days').put(day); });
 // Days that have ended, and the profile that says how far this got, together or not at all.
 export const putDays = (days, profile) => run(['days', 'settings'], 'readwrite', (tx) => {
   for (const day of days) tx.objectStore('days').put(day);

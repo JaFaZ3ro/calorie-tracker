@@ -161,15 +161,6 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round
 
 .macros small { display: block; margin-top: .25rem; font-size: .875rem; color: var(--on-top-soft); }
 .mine { margin-top: .75rem; }
-/* What kind of day it is, in the coloured top. Tap it to change the day. */
-.daytype {
-  flex: 1 1 8rem; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: .25rem .75rem; min-height: 2.75rem; margin-top: 1rem; padding: .375rem .875rem;
-  border-radius: .625rem; color: inherit; background: rgb(255 255 255 / .14); text-decoration: none; font-size: .9375rem;
-}
-.daytype > :first-child { min-width: 0; overflow-wrap: anywhere; }
-.daytype > :last-child { flex: none; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; }
-.daytype b, .daytype small { display: block; }
-.daytype small { font-size: .875rem; }
 .cheat {
   flex: none; align-self: stretch; display: flex; align-items: center; gap: .375rem; min-height: 2.75rem; margin-top: 1rem; padding: .375rem .875rem; border: 0; border-radius: .625rem;
   font: inherit; font-size: .9375rem; font-weight: 650; color: inherit; background: rgb(255 255 255 / .14); cursor: pointer;
@@ -209,9 +200,16 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round
 .message > div { padding: 1.5rem 1.25rem 1.25rem; }
 .message p { font-size: 1.1875rem; line-height: 1.4; font-weight: 600; text-wrap: pretty; }
 
-/* Sessions, and how a day was calculated */
-.sessions li { display: grid; gap: .625rem; padding: .625rem 0 1rem; border-bottom: 1px solid var(--line); }
-.sessions + .pick { margin: 1rem 0 .625rem; }
+/* The goal to pick, and how the target was calculated */
+.goals { display: grid; gap: .5rem; margin-top: .875rem; }
+.goals button {
+  display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 3.5rem; padding: .5rem .875rem; border: 1.5px solid var(--edge); border-radius: .625rem;
+  font: inherit; text-align: left; color: var(--ink); background: none; cursor: pointer;
+}
+.goals button[aria-pressed=true] { color: var(--page); background: var(--ink); border-color: var(--ink); }
+.goals b, .goals small { display: block; }
+.goals small { font-size: .875rem; }
+.goals span:last-child { flex: none; text-align: right; }
 .top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .top .x { flex: none; }
 .sums li { display: flex; justify-content: space-between; gap: 1rem; padding: .625rem 0; border-bottom: 1px solid var(--line); }
@@ -367,6 +365,7 @@ section a { color: var(--link); font-weight: 600; }
 /* Build an order */
 .pick { display: flex; flex-wrap: wrap; gap: .5rem; }
 .picks { display: grid; gap: .75rem; }
+.picks[hidden] { display: none; }
 .slices { display: flex; align-items: center; gap: .75rem; margin-top: 1rem; }
 .slices > span { min-width: 0; }
 .slices b, .slices .detail { display: block; }
