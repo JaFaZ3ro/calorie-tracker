@@ -113,10 +113,12 @@ const dayBar = (eaten, goal) => {
 
 // The last 7 finished days, oldest first. Today isn't in it: until dinner it would only pull the average down.
 async function lastWeek() {
+  const cheats = await db.getSetting('cheat');
   const days = await Promise.all([7, 6, 5, 4, 3, 2, 1].map(async (n) => {
     const date = shiftDay(dayKey(), -n);
     const [entries, { targets }] = await Promise.all([db.entriesOn(date), planOn(date)]);
-    return { date, eaten: entries.length ? totalsOf(entries) : null, targets };
+    const cheat = isCheat(cheats, date);
+    return { date, cheat, eaten: entries.length && !cheat ? totalsOf(entries) : null, targets };
   }));
   return { days, ...averageWeek(days) };
 }
@@ -141,6 +143,7 @@ const NUDGES = { // from this many in a row
   6: 'Six days! The broccoli has started seeing other people.',
   7: 'A full week. We’re calling that a holiday. Hope it was a good one! Ready when you are.',
 };
+// Nothing is counted on a cheat day: its food is hidden everywhere but never deleted, so turning it off brings it back.
 // The setting "cheat" is { date: { on, updatedAt } }. One that was turned off stays in it, so an old backup can't turn it on again.
 const isCheat = (cheat, date) => cheat?.[date]?.on === true;
 const cheatsInARow = (cheat, date) => (isCheat(cheat, date) ? 1 + cheatsInARow(cheat, shiftDay(date, -1)) : 0);
@@ -276,21 +279,21 @@ async function supplementsScreen() {
   ];
 }
 
-// On a cheat day and on a day that has ended it only says what was eaten, so nothing is left or over (final).
-function summary(total, wanted, week, final) {
+// On a day that has ended it only says what was eaten, so nothing is left or over (final). On a cheat day there are no numbers at all.
+function summary(total, wanted, week, final, cheat) {
   const targets = final ? null : wanted;
   const goal = targets?.calories;
   const left = goal ? Math.round(goal) - Math.round(total.calories) : null;
   return h('div', { class: 'left' },
     h('div', { class: 'leftrow' },
-      h('div', {}, h('p', { class: 'big' }, whole(goal ? Math.abs(left) : total.calories)),
+      cheat ? h('p', { class: 'bigword' }, 'Nothing is counted') : h('div', {}, h('p', { class: 'big' }, whole(goal ? Math.abs(left) : total.calories)),
         h('p', { class: 'bigword' }, final ? 'calories eaten' : !goal ? 'calories' : left < 0 ? 'calories over' : 'calories left')),
       h('div', { class: 'leftside' },
         wanted?.calories > 0 && week?.eaten && h('a', { class: 'weekly', href: '#history', 'aria-label': `7-day average: ${whole(week.eaten.calories)} calories, ${offWords(week)}. Open History` },
           h('span', { class: 'soft' }, '7-day average'), h('span', {}, h('b', {}, whole(week.eaten.calories)), offTag(week))),
         goal > 0 && h('p', { class: 'soft' }, `${whole(total.calories)} of ${whole(goal)} eaten`))),
     goal > 0 && dayBar(total.calories, goal),
-    h('div', { class: 'macros' }, MACROS.map(([key, label]) => {
+    !cheat && h('div', { class: 'macros' }, MACROS.map(([key, label]) => {
       const t = targets?.[key];
       return h('div', {}, label, h('div', {}, h('b', {}, grams(total[key])), h('span', {}, t ? ` / ${grams(t)} g` : ' g')),
         t > 0 && h('div', { class: 'bar' }, h('i', { style: `width:${Math.min(100, total[key] / t * 100)}%` })),
@@ -657,21 +660,22 @@ async function dayScreen(date) {
   const hasTargets = targets && ['calories', 'protein', 'carbs', 'fat'].some((k) => targets[k]);
   const page = [
     h('div', { class: 'head', 'data-day': date }, h('h1', { tabindex: -1 }, near ? dayLabel(date) : WEEKDAYS[toDate(date).getDay()]), datePicker(date),
-      summary(total, targets, week, cheat || ended),
+      summary(total, targets, week, cheat || ended, cheat),
       plan.calc && h('a', { class: 'daytype', href: `#plan/${date}` }, h('span', {}, h('b', {}, dayTitle(plan.sessions)), ownText(plan.own) && h('small', {}, ownText(plan.own))), h('span', {}, 'Change')),
       !ahead && h('button', { type: 'button', class: 'cheat', 'aria-pressed': String(cheat), onclick: guard(() => setCheat(date, targets?.calories > 0), 'Not saved. Try again.') }, cheat && icon('M5 12.5l4.5 4.5L19 7.5'), 'Cheat day')),
     installNote(),
-    plan.short > 0 && h('p', { class: 'note' }, shortText(plan)),
+    !cheat && plan.short > 0 && h('p', { class: 'note' }, shortText(plan)),
     weight && !waiting && (weight.trend.state === 'suggest' || weight.farOff) && h('p', { class: 'note' }, 'Your weight trend suggests changing your targets. Nothing changes unless you say so. ', h('a', { href: '#weight' }, 'Have a look')),
-    !ended && !hasTargets && h('p', { class: 'note' }, 'Set your daily targets to see how much you have left. ', h('a', { href: '#settings' }, 'Set targets')),
-    !ended && hasTargets && !targets.calories && h('p', { class: 'note' }, 'Your calorie bar is missing because no calorie target is saved. Check your grams in Settings, then tap Save targets. ', h('a', { href: '#settings' }, 'Open Settings')),
+    !ended && !cheat && !hasTargets && h('p', { class: 'note' }, 'Set your daily targets to see how much you have left. ', h('a', { href: '#settings' }, 'Set targets')),
+    !ended && !cheat && hasTargets && !targets.calories && h('p', { class: 'note' }, 'Your calorie bar is missing because no calorie target is saved. Check your grams in Settings, then tap Save targets. ', h('a', { href: '#settings' }, 'Open Settings')),
     supplementTicks(supplements, taken, date, unfolded === true),
-    !entries.length && h('p', { class: 'empty soft' }, isToday ? 'Nothing logged yet today. Tap + to add a food.' : ahead ? 'Nothing logged for this day yet.' : 'Nothing logged on this day.'),
-    dayParts(entries, date, counts?.[date]),
-    entries.length > 0 && h('p', { class: 'empty soft' }, 'Tap a food to change it. Slide it left to delete it. Drag it by the dots to move it to another meal.'),
-    ...(isToday ? plannedToday(planned, entries, targets, next) : ahead && targets?.calories ? plannedAhead(planned, entries, date) : []),
+    cheat && h('p', { class: 'empty soft' }, entries.length ? 'The food you logged is hidden, not deleted. Tap Cheat day again to bring it back.' : 'No food or calories to log. Tap Cheat day again to start counting.'),
+    !cheat && !entries.length && h('p', { class: 'empty soft' }, isToday ? 'Nothing logged yet today. Tap + to add a food.' : ahead ? 'Nothing logged for this day yet.' : 'Nothing logged on this day.'),
+    !cheat && dayParts(entries, date, counts?.[date]),
+    !cheat && entries.length > 0 && h('p', { class: 'empty soft' }, 'Tap a food to change it. Slide it left to delete it. Drag it by the dots to move it to another meal.'),
+    ...(cheat ? [] : isToday ? plannedToday(planned, entries, targets, next) : ahead && targets?.calories ? plannedAhead(planned, entries, date) : []),
     weight && h('a', { class: 'open weigh', href: '#weight' }, weighed ? `Weight this morning: ${kilos(weighed.kg)}` : 'Log your morning weight'),
-    h('div', { class: 'dock' }, isToday && h('a', { class: 'btn', href: '#suggest' }, 'Suggest a meal'), h('a', { class: 'btn main', href: isToday ? '#add' : `#add/${date}` }, isToday ? 'Add food' : 'Add food to this day')),
+    !cheat && h('div', { class: 'dock' }, isToday && h('a', { class: 'btn', href: '#suggest' }, 'Suggest a meal'), h('a', { class: 'btn main', href: isToday ? '#add' : `#add/${date}` }, isToday ? 'Add food' : 'Add food to this day')),
   ];
   justAdded = null;
   return page;
@@ -982,12 +986,12 @@ async function weekScreen(which) {
 const kilos = (n) => `${n.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} kg`;
 // Everything the weight trend needs, and what it says.
 async function weightTrend() {
-  const [profile, weights, days, entries] = await Promise.all([inTurn(settle), db.allWeights(), db.allDays(), db.allEntries()]);
+  const [profile, weights, days, entries, cheats] = await Promise.all([inTurn(settle), db.allWeights(), db.allDays(), db.allEntries(), db.getSetting('cheat')]);
   const today = dayKey();
   const average = weekAverage(weights, today);
   if (!profile) return { weights, average };
   const eaten = new Map();
-  for (const e of entries) eaten.set(e.date, (eaten.get(e.date) ?? 0) + e.calories);
+  for (const e of entries) if (!isCheat(cheats, e.date)) eaten.set(e.date, (eaten.get(e.date) ?? 0) + e.calories);
   const trend = calibrate({ today, since: profile.since, weights, days: days.filter((d) => d.calc && d.date < today)
     .map((d) => ({ date: d.date, calories: d.targets.calories, maintenance: d.calc.maintenance + d.calc.offset, eaten: eaten.get(d.date) ?? null })) });
   return { profile, weights, average, trend, farOff: isFarOff(average, profile.kg) };
@@ -2655,7 +2659,9 @@ function weekChart(week) {
   }
   const most = Math.max(...days.flatMap((d) => [d.eaten?.calories ?? 0, d.targets?.calories ?? 0]));
   const share = (n) => `${n / most * 100}%`;
-  const missing = days.filter((d) => !d.eaten).map((d) => WEEKDAYS[toDate(d.date).getDay()]);
+  const namesOf = (list) => list.map((d) => WEEKDAYS[toDate(d.date).getDay()]);
+  const missing = namesOf(days.filter((d) => !d.eaten && !d.cheat));
+  const cheated = namesOf(days.filter((d) => d.cheat));
   return h('div', { class: 'left' },
     h('div', { class: 'leftrow' },
       h('div', {}, h('p', { class: 'big' }, whole(eaten.calories)), h('p', { class: 'bigword' }, 'calories a day')),
@@ -2664,7 +2670,7 @@ function weekChart(week) {
       const goal = d.targets?.calories ?? 0;
       const n = d.eaten?.calories ?? 0;
       const name = WEEKDAYS[toDate(d.date).getDay()];
-      return h('a', { href: `#day/${d.date}`, 'aria-label': `${name}: ${d.eaten ? `${whole(n)}${goal ? ` of ${whole(goal)}` : ''} calories` : 'nothing logged'}` },
+      return h('a', { href: `#day/${d.date}`, 'aria-label': `${name}: ${d.eaten ? `${whole(n)}${goal ? ` of ${whole(goal)}` : ''} calories` : d.cheat ? 'cheat day' : 'nothing logged'}` },
         h('span', { class: d.eaten ? 'col' : 'col none' },
           n > 0 && h('i', { style: `height:${share(goal ? Math.min(n, goal) : n)}` }),
           goal > 0 && n > goal && h('i', { class: 'past', style: `bottom:${share(goal)};height:${share(n - goal)}` }),
@@ -2672,7 +2678,7 @@ function weekChart(week) {
         name.slice(0, 2));
     })),
     h('div', { class: 'macros' }, MACROS.map(([k, label]) => h('div', {}, label, h('div', {}, h('b', {}, whole(eaten[k])), h('span', {}, target[k] ? ` / ${whole(target[k])} g` : ' g'))))),
-    h('p', { class: 'soft weeknote' }, `Averages of the last 7 days, without today. Each line is that day’s target.${missing.length ? ` Nothing logged on ${listed(missing)}, so ${missing.length > 1 ? 'they don’t' : 'it doesn’t'} count.` : ''}`));
+    h('p', { class: 'soft weeknote' }, `Averages of the last 7 days, without today. Each line is that day’s target.${missing.length ? ` Nothing logged on ${listed(missing)}, so ${missing.length > 1 ? 'they don’t' : 'it doesn’t'} count.` : ''}${cheated.length ? ` ${listed(cheated)} ${cheated.length > 1 ? 'were cheat days, so they don’t' : 'was a cheat day, so it doesn’t'} count.` : ''}`));
 }
 
 async function historyScreen() {
@@ -2680,7 +2686,7 @@ async function historyScreen() {
   const plans = new Map(kept.map((d) => [d.date, d]));
   const days = new Map();
   for (const e of entries) days.set(e.date, [...(days.get(e.date) ?? []), e]);
-  for (const date of Object.keys(cheats ?? {})) if (isCheat(cheats, date) && !days.has(date)) days.set(date, []); // a cheat day with nothing logged still shows
+  for (const date of Object.keys(cheats ?? {})) if (isCheat(cheats, date)) days.set(date, []); // a cheat day shows without its food
   const sorted = [...days].sort(([a], [b]) => (a < b ? 1 : -1)).map(([date, list]) => ({ date, list, total: totalsOf(list) }));
   const biggest = Math.max(0, ...sorted.map((d) => d.total.calories));
   // Each day against its own target. With no target, bars compare with the biggest day.
@@ -2701,7 +2707,7 @@ async function historyScreen() {
     }
     list.append(h('li', {}, h('a', { href: `#day/${date}` },
       h('span', {}, h('span', { class: 'name' }, dayName(date)), isCheat(cheats, date) && h('span', { class: 'cheated' }, 'Cheat day'),
-        h('div', { class: 'detail' }, !foods.length ? 'Nothing logged' : MACROS.map(([k, label]) => `${label} ${whole(total[k])}`).join(', '))),
+        h('div', { class: 'detail' }, isCheat(cheats, date) ? 'Not counted' : !foods.length ? 'Nothing logged' : MACROS.map(([k, label]) => `${label} ${whole(total[k])}`).join(', '))),
       foods.length > 0 && h('span', { class: 'cal' }, whole(total.calories), h('small', {}, 'calories')),
       foods.length > 0 && dayBar(total.calories, goalOn(date)))));
   }
