@@ -227,11 +227,11 @@ async function cheatDays(t) {
   const pages = async (value) => { await setting(value); await tab('History'); await tab('Today'); };
   const press = async () => { await button.click(); await box.waitFor(); const text = await box.locator('p').innerText(); return text; };
   await t.seed(); await tab('Today');
-  await check('a cheat day shows a message and only what was eaten, and can be turned off', async () => {
+  await check('a cheat day shows a message and counts nothing, and turning it off brings the food back', async () => {
     await has('920 of 2,000 eaten'); assert.equal(await on(), 'false'); assert((await button.boundingBox()).height >= 44); await shot('150-cheat-off');
     assert.match(await press(), /^Enjoy it!/); await shot('151-cheat-message'); assert.equal(await box.locator('a').count(), 0); await box.getByText('Thanks').click(); await box.waitFor({ state: 'detached' });
-    await has('calories eaten'); assert.equal(await on(), 'true'); assert.equal(await page.locator('.head .bar').count(), 0); assert(!/left|over/.test(await page.locator('.head').innerText())); await shot('152-cheat-on');
-    await button.click(); await toast('Cheat day turned off'); await has('920 of 2,000 eaten'); assert.equal(await box.count(), 0);
+    await has('Nothing is counted'); await has('hidden, not deleted'); assert.equal(await on(), 'true'); assert(!/\d{3}|left|over|Protein|calories/.test((await page.locator('.head').innerText()).replace(/.*20\d\d/, ''))); for (const x of ['.head .bar', '.macros', '.dock']) assert.equal(await page.locator('main:not(.beside) ' + x).count(), 0); assert.equal(await page.getByText('Porridge with banana').count(), 0); await shot('152-cheat-on');
+    await button.click(); await toast('Cheat day turned off'); await has('920 of 2,000 eaten'); await has('Porridge with banana'); assert.equal(await box.count(), 0);
     assert.match(await press(), /^Good call/); await page.mouse.click(5, 5); await box.waitFor({ state: 'detached' }); // a tap beside it closes it
   });
   await check('the message changes each time, and the fourth day in a row brings the nudge', async () => {
@@ -246,15 +246,18 @@ async function cheatDays(t) {
     await pages(row(3)); await press(); await shot('153-cheat-nudge'); await box.getByText('Plan tomorrow').click(); await page.waitForFunction((d) => location.hash === `#dayplan/${d}`, day(-1)); await box.waitFor({ state: 'detached' });
   });
   await check('earlier days can be marked, History shows them, and coming days have no button', async () => {
-    await pages({}); await page.goto(`${url}#day/${day(1)}`); await h1('Yesterday'); await has('calories eaten'); assert.equal(await page.locator('.head .bar').count(), 0); assert(!/left|over|of 2,000/.test(await page.locator('.head').innerText())); await shot('157-ended'); await button.click(); await toast('Marked as a cheat day'); assert.equal(await box.count(), 0); await has('calories eaten');
-    await page.goto(`${url}#day/${day(3)}`); await button.click(); await toast('Marked as a cheat day'); await page.goto(`${url}#day/${day(-1)}`); await h1('Tomorrow'); assert.equal(await button.count(), 0);
-    await tab('History'); assert.equal(await page.locator('.cheated').count(), 2); await has('Nothing logged'); await t.noCuts('History'); await shot('154-cheat-history');
+    await pages({}); await page.goto(`${url}#day/${day(1)}`); await h1('Yesterday'); await has('calories eaten'); assert.equal(await page.locator('.head .bar').count(), 0); assert(!/left|over|of 2,000/.test(await page.locator('.head').innerText())); await shot('157-ended'); await button.click(); await toast('Marked as a cheat day'); assert.equal(await box.count(), 0); await has('Nothing is counted'); await has('hidden, not deleted');
+    await page.goto(`${url}#day/${day(3)}`); await button.click(); await toast('Marked as a cheat day'); await has('No food or calories to log'); await page.goto(`${url}#day/${day(-1)}`); await h1('Tomorrow'); assert.equal(await button.count(), 0);
+    await tab('History'); assert.equal(await page.locator('.cheated').count(), 2); await has('Not counted'); assert.equal(await page.locator('.days li', { hasText: 'Cheat day' }).locator('.daybar, .cal').count(), 0); await t.noCuts('History'); await shot('154-cheat-history');
     await page.setViewportSize({ width: 320, height: 568 }); await t.noSideways(); await t.noCuts('History small'); await tab('Today'); await press(); await t.noSideways(); await shot('155-cheat-small'); await box.getByText('Thanks').click(); await t.noCuts('Today small'); await page.setViewportSize({ width: 393, height: 727 });
   });
-  await check('food on a cheat day still counts in the 7-day average', async () => {
-    await tab('Settings'); await imp({ app: 'calorie-tracker', format: 10, targets: null, entries: [2, 3, 4, 5].map((n) => food(`c${n}`, 'Feast', 3000, 100, 300, 100, null, n)).map((e, i) => ({ ...e, createdAt: 9000 + i })) }); await toast('4 added'); await pages(row(5));
-    await page.locator('.weekly').waitFor(); assert.match(await page.locator('.weekly').innerText(), /2,860/); // (4 x 3,000 + 2,300) / 5
-    await press(); await box.locator('button').click(); await has('calories eaten'); await page.locator('.weekly').waitFor(); await shot('156-cheat-average');
+  await check('a cheat day stays out of the 7-day average, and its food is kept', async () => {
+    await tab('Settings'); await imp({ app: 'calorie-tracker', format: 10, targets: null, entries: [2, 3, 4, 5, 6].map((n) => food(`c${n}`, 'Feast', n === 6 ? 9000 : 3000, 100, 300, 100, null, n)).map((e, i) => ({ ...e, createdAt: 9000 + i })) }); await toast('5 added'); await pages({ [day(6)]: { on: true, updatedAt: 1 } });
+    const week = page.locator('.weekly'); await week.waitFor(); const before = await week.innerText(); assert.match(before, /2,860/); /* (4 x 3,000 + 2,300) / 5, without the 9,000 */ await shot('156-cheat-average');
+    await tab('History'); await has('was a cheat day, so it doesn’t count'); await shot('158-cheat-week');
+    await pages({}); await week.waitFor(); assert.match(await week.innerText(), /3,883/); // (4 x 3,000 + 2,300 + 9,000) / 6
+    await pages(row(5)); await page.locator('.head .big').waitFor(); assert.equal(await week.count(), 0); // one day left is too few
+    await press(); await box.locator('button').click(); await has('Nothing is counted');
   });
   await check('backups carry cheat days, the newest wins, and nonsense is left out', async () => {
     await setting({ [day(1)]: { on: true, updatedAt: 50 }, [day(2)]: { on: false, updatedAt: 50 } }); await tab('Settings');
@@ -1441,7 +1444,7 @@ async function targetScreens(t) {
     await press('Rest'); await top('2,220'); await has('No sessions'); await tab('Today'); await top('Rest day'); await top('920 of 2,220 eaten');
     { // the cheat day button sits beside the training, also on a small phone
       const beside = async () => { const [x, y] = [await page.locator('.daytype').boundingBox(), await page.locator('.cheat').boundingBox()]; assert(Math.abs(x.y - y.y) < 2 && y.x > x.x + x.width, 'cheat day is not beside the training'); await t.noCuts('Cheat day'); await t.noSideways(); };
-      const size = page.viewportSize(); await page.locator('.cheat').waitFor(); await beside(); await shot('157-cheat-training'); await page.locator('.cheat').click(); await page.locator('dialog.message button').click(); await has('calories eaten'); await beside();
+      const size = page.viewportSize(); await page.locator('.cheat').waitFor(); await beside(); await shot('157-cheat-training'); await page.locator('.cheat').click(); await page.locator('dialog.message button').click(); await has('Nothing is counted'); await beside();
       await page.setViewportSize({ width: 320, height: 568 }); await beside(); await shot('158-cheat-training-small'); await page.setViewportSize(size); await page.locator('.cheat').click(); await has('calories left');
     }
     await page.locator('.daytype').click(); await page.getByText('Use my weekly schedule for this day').click(); await top('2,630');
