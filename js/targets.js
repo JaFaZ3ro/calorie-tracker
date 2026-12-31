@@ -1,10 +1,21 @@
 // Works out a day's targets, and whether the weight trend fits them. Only sums: nothing here reads or saves anything,
 // so tests/test.cjs can check it on its own. Dates are texts like 2026-12-26. Nothing is rounded before the end.
 
-// Quick picks: [id, name, MET, minutes]. MET is how hard it is: 1 is sitting still.
-export const PRESETS = [['light', 'Light', 3.5, 45], ['strength', 'Strength', 5, 50], ['sprints', 'Sprints + conditioning', 8, 35], ['match', 'Match', 8.3, 80]];
+// The kinds of workout the profile asks about. efforts: [id, name, MET]. MET is how hard it is: 1 is sitting still.
+// Medium gym, sprints and matches are the owner's own numbers. The rest is from the 2024 Adult Compendium of Physical Activities (pacompendium.com), with its code.
+export const MOST_TIMES = 7;
+export const WORKOUTS = [
+  { id: 'run', name: 'Running', minutes: 40, efforts: [['easy', 'Easy jog', 7.5], ['steady', 'Steady', 8.5], ['fast', 'Fast', 9.3]], // 12020, 12030 (5 mph), 12050 (6 mph)
+    note: 'Steady is about 7:30 a km. Fast is about 6:15 a km or quicker.' },
+  { id: 'gym', name: 'Gym, hypertrophy', minutes: 50, efforts: [['light', 'Light', 3.5], ['medium', 'Medium', 5], ['hard', 'Hard', 6]], // 02054, 02050
+    note: 'Light is long rests, medium a normal session, hard is heavy with short rests.' },
+  { id: 'sprints', name: 'Sprints and conditioning', minutes: 35, efforts: [['usual', 'Usual', 8]] },
+  { id: 'match', name: 'Matches', minutes: 80, efforts: [['usual', 'Usual', 8.3]], note: 'Count the minutes you play.' },
+  { id: 'cardio', name: 'Walks and bike rides', minutes: 45, efforts: [['ride', 'Easy ride', 4.3], ['walk', 'Brisk walk', 4.8], ['fast', 'Steady ride', 8]], // 01015, 17200, 01030
+    note: 'Only the ones you do as a workout. Everyday walking is already in your normal day.' },
+];
 export const GOALS = [['slow', 'Lean slowly'], ['fast', 'Lean faster'], ['same', 'Maintain'], ['gain', 'Gain']];
-export const STEPS = [['low', 'Under 5,000', 1.39], ['mid', '5,000 to 10,000', 1.45], ['high', 'Over 10,000', 1.52], ['unknown', 'Not sure', 1.45]];
+export const STEPS = [['low', 'Mostly sitting', 1.39], ['mid', 'On my feet some of the day', 1.45], ['high', 'On my feet most of the day', 1.52], ['unknown', 'Not sure', 1.45]];
 export const PER_KG = { protein: 1.87, fat: 0.8 };
 // What makes sense to type: [least, most]
 export const LIMITS = { age: [18, 100], cm: [120, 230], kg: [35, 300], bodyfat: [3, 60], proteinPerKg: [0.5, 4], fatPerKg: [0.3, 3], met: [1, 20], minutes: [1, 600] };
@@ -34,13 +45,11 @@ export function goalChange(goal, burn) {
 }
 
 // who: { male, age, cm, kg, bodyfat, steps, goal, proteinPerKg, fatPerKg, offset }
-export function calculate(who, sessions) {
+const work = (who, burn, change) => {
   const resting = restingBurn(who);
   const factor = (STEPS.find(([k]) => k === who.steps) ?? STEPS[3])[2];
   const baseline = resting * factor;
-  const burn = sessions.reduce((sum, s) => sum + sessionBurn(s, who.kg), 0);
   const maintenance = baseline + burn;
-  const change = goalChange(who.goal, burn);
   const calories = to(maintenance + change + who.offset, 10);
   const floored = calories < resting; // never below resting burn unless the owner sets it
   return {
@@ -48,7 +57,33 @@ export function calculate(who, sessions) {
     calories: floored ? Math.ceil(resting / 10) * 10 : calories,
     protein: to(who.proteinPerKg * who.kg, 5), fat: to(who.fatPerKg * who.kg, 5),
   };
+};
+const burnOf = (who, sessions) => sessions.reduce((sum, s) => sum + sessionBurn(s, who.kg), 0);
+// One day by itself, which is how it went up to version 34. Only used for days from then.
+export function calculate(who, sessions) {
+  const burn = burnOf(who, sessions);
+  return work(who, burn, goalChange(who.goal, burn));
 }
+// The same target for every day: the average of a week. week: 7 lists of sessions.
+export function calculateWeek(who, week) {
+  const burns = week.map((sessions) => burnOf(who, sessions));
+  const average = (list) => list.reduce((a, b) => a + b, 0) / 7;
+  return work(who, average(burns), average(burns.map((burn) => goalChange(who.goal, burn))));
+}
+const metOf = (id, effort) => WORKOUTS.find((k) => k.id === id).efforts.find(([k]) => k === effort)[2];
+// The answers about workouts, { run: { times, minutes, effort } }, as such a week. The hardest go first, each on the day with the least so far, so rest days stay only if there are fewer than 7.
+export function weekOf(workouts) {
+  const days = Array.from({ length: 7 }, () => ({ load: 0, sessions: [] }));
+  const all = Object.entries(workouts).flatMap(([id, { times, minutes, effort }]) => Array(times).fill({ met: metOf(id, effort), minutes }));
+  const load = (s) => (s.met - 1) * s.minutes;
+  for (const s of all.sort((a, b) => load(b) - load(a))) {
+    const day = days.reduce((least, d) => (d.load < least.load ? d : least));
+    day.sessions.push(s); day.load += load(s);
+  }
+  return days.map((d) => d.sessions);
+}
+// What one kind of workout adds to a day, averaged over the week
+export const averageBurn = (id, { times, minutes, effort }, kg) => times * sessionBurn({ met: metOf(id, effort), minutes }, kg) / 7;
 
 // Puts the owner's own numbers in and works out the rest. Carbs take what is left, from the rounded numbers;
 // if carbs are set too, calories come from the grams instead. short: calories by which protein and fat don't fit.
