@@ -366,6 +366,13 @@ section a { color: var(--link); font-weight: 600; }
 .pick { display: flex; flex-wrap: wrap; gap: .5rem; }
 .picks { display: grid; gap: .75rem; }
 .picks[hidden] { display: none; }
+.kinds > div { padding: .5rem 0; border-top: 1px solid var(--line); }
+.kinds > div:last-of-type { border-bottom: 1px solid var(--line); }
+.kind { display: flex; align-items: center; gap: .75rem; }
+.kind b { min-width: 0; font-weight: 600; }
+.kind .stepper { flex: none; }
+.kind .stepper span { min-width: 4.75rem; }
+.kinds .picks { padding: .5rem 0 .75rem; }
 .slices { display: flex; align-items: center; gap: .75rem; margin-top: 1rem; }
 .slices > span { min-width: 0; }
 .slices b, .slices .detail { display: block; }

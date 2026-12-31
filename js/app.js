@@ -7,7 +7,7 @@ import {
 import { measuresOf, amountOn, withAmount, scaled, tidyCount, loggedName } from './amounts.js';
 import { PLACES, GROUPS, groupOf, mealAt, CALORIE_RANGE, startCalories, aimFor, findIdeas, countHidden, homeItems, amountText, loadHomeMeals } from './suggest.js';
 import { COUNTS, POWDER, powderItem, totalOf, shapeOf, shareOf, planDay, refit, othersFor, isAvoided } from './plan.js';
-import { TIMES, LENGTHS, EFFORTS, GOALS, STEPS, PER_KG, LIMITS, KCAL_PER_KG, ageOn, calculate, calculateWeek, weekOf, finish, weekAverage, calibrate, isFarOff, averageWeek, WEEK_NEEDS } from './targets.js';
+import { WORKOUTS, MOST_TIMES, GOALS, STEPS, PER_KG, LIMITS, KCAL_PER_KG, ageOn, calculate, calculateWeek, weekOf, averageBurn, finish, weekAverage, calibrate, isFarOff, averageWeek, WEEK_NEEDS } from './targets.js';
 import { tidyCode, typedCode, startCamera, stopCamera, askOpenFoodFacts, isComplete, labelStart, fromLabel, scannedPortions } from './barcode.js';
 
 const APP = 'calorie-tracker';
@@ -749,7 +749,9 @@ function breakdown({ who, calc, own, targets }, workouts) {
     line('Resting burn', whole(calc.resting), `What your body uses lying still, from your age (${who.age}), height and weight (${grams(who.kg)} kg). ten Haaf 2014.`),
     calc.check != null && line('Cross-check', whole(calc.check), `Cunningham, from ${grams(who.bodyfat)}% body fat. Only to compare, not used.`),
     line('Your lifestyle', whole(calc.baseline), `Resting burn × ${calc.factor}: ${small(STEPS.find(([k]) => k === who.steps)[1])}`),
-    line('Workouts', signed(calc.burn), workouts ? workoutText(workouts) : 'The average of the week you had set up before'),
+    workouts && Object.keys(workouts).length ? WORKOUTS.filter(({ id }) => workouts[id]).map(({ id, name, efforts }) => line(name, signed(averageBurn(id, workouts[id], who.kg)),
+      `${workouts[id].times} a week, ${grams(workouts[id].minutes)} minutes${efforts.length > 1 ? `, ${small(efforts.find(([k]) => k === workouts[id].effort)[1])}` : ''}, spread over 7 days`))
+      : line('Workouts', signed(calc.burn), workouts ? 'None' : 'The average of the week you had set up before'),
     line('To stay the same', whole(calc.maintenance), 'Eating this keeps your weight the same'),
     line(GOALS.find(([k]) => k === who.goal)[1], calc.change ? signed(calc.change) : '0', calc.change < 0 ? 'The average over rest days and workout days' : null),
     calc.offset !== 0 && line('Your adjustment', signed(calc.offset), 'From your weight trend'),
@@ -758,9 +760,8 @@ function breakdown({ who, calc, own, targets }, workouts) {
     line('Protein', `${grams(targets.protein)} g`, mark('protein') ?? `${who.proteinPerKg} g for each kg`),
     line('Fat', `${grams(targets.fat)} g`, mark('fat') ?? `${who.fatPerKg} g for each kg`),
     line('Carbs', `${grams(targets.carbs)} g`, mark('carbs') ?? 'The calories that are left, to the nearest 5 g')),
-  h('p', { class: 'soft' }, 'Your workouts are already in here. Don’t add calories from a watch on top. Rounding can put the grams about 10 calories off the total. These are estimates, not medical advice.'));
+  h('p', { class: 'soft' }, 'Your workouts are already in here, with effort figures from the 2024 Adult Compendium of Physical Activities where you didn’t give your own. Don’t add calories from a watch on top. Rounding can put the grams about 10 calories off the total. These are estimates, not medical advice.'));
 }
-const workoutText = ({ times, minutes, effort }) => (times ? `${times} a week, ${minutes} minutes, ${small(EFFORTS.find(([k]) => k === effort)[1])}, spread over 7 days` : 'None');
 // What a target does to the weight, roughly
 const weekText = (perDay) => { const kg = Math.abs(perDay) * 7 / KCAL_PER_KG; return kg < 0.05 ? 'Stay about the same weight' : `${perDay < 0 ? 'Lose' : 'Gain'} about ${grams(kg)} kg a week`; };
 
@@ -856,14 +857,13 @@ async function goalScreen() {
 async function profileScreen() {
   const profile = await inTurn(settle);
   const p = profile ?? { proteinPerKg: PER_KG.protein, fatPerKg: PER_KG.fat };
-  const was = p.workouts ?? { minutes: 60, effort: 'medium' };
-  const chosen = { male: p.male, steps: p.steps === 'unknown' ? 'mid' : p.steps, times: was.times, minutes: was.minutes, effort: was.effort };
+  const chosen = { male: p.male, steps: p.steps === 'unknown' ? 'mid' : p.steps, 
+    workouts: Object.fromEntries(WORKOUTS.map(({ id, minutes, efforts }) => [id, { times: 0, minutes, effort: efforts[efforts.length > 1 ? 1 : 0][0], ...p.workouts?.[id] }])) };
   const choice = (key, label, list, note) => {
     const box = h('div', { class: 'pick', role: 'group', 'aria-label': label }, list.map(([value, name]) => h('button', { type: 'button', 'aria-pressed': String(chosen[key] === value), onclick: () => {
       chosen[key] = value; dirty = true;
       [...box.children].forEach((b, i) => b.setAttribute('aria-pressed', String(list[i][0] === value)));
       box.parentElement.querySelector('.error')?.remove();
-      training.hidden = !chosen.times;
     } }, name)));
     return h('div', { class: 'field', 'data-field': key }, h('span', {}, label), box, note && h('small', {}, note));
   };
@@ -887,16 +887,43 @@ async function profileScreen() {
       numbers[key] = n;
     }
     if (chosen.steps == null) return ask('steps', 'Choose the one that is closest.');
-    if (chosen.times == null) return ask('times', 'Choose how many, or 0.');
-    const { male, steps, times, minutes, effort } = chosen;
-    await saveProfile({ male, steps, born, ...numbers, workouts: { times, minutes, effort } });
+    const workouts = {};
+    for (const { id } of WORKOUTS) {
+      const { times, effort } = chosen.workouts[id];
+      if (!times) continue;
+      const minutes = readNumber(form.elements[`${id}-minutes`].value);
+      if (!between(minutes, LIMITS.minutes)) return showError(form, `${id}-minutes`, 'Enter minutes from 1 to 600.');
+      workouts[id] = { times, minutes, effort };
+    }
+    if (!count() && !sure) { sure = true; return ask('workouts', 'Add your workouts with +. If you don’t work out, tap the button below again.'); }
+    await saveProfile({ male: chosen.male, steps: chosen.steps, born, ...numbers, workouts });
     dirty = false;
     toast(profile ? 'Profile saved. Past days stay as they were.' : 'Saved. Now pick your goal.');
     location.hash = '#goal';
   }, 'Profile not saved. Try again.');
-  const training = h('div', { class: 'picks', hidden: !chosen.times },
-    choice('minutes', 'How long is a usual workout, in minutes?', LENGTHS.map((n) => [n, String(n)])),
-    choice('effort', 'How hard is it, mostly?', EFFORTS, 'Easy is like a brisk walk, medium like lifting weights, hard like running or a match.'));
+  // One line for each kind of workout: how many a week. The rest only shows for the ones the owner does.
+  const plenty = h('p', { class: 'soft', 'aria-live': 'polite' });
+  const count = () => { const n = WORKOUTS.reduce((sum, { id }) => sum + chosen.workouts[id].times, 0); plenty.textContent = n ? `${n} workout${n > 1 ? 's' : ''} a week in total` : 'No workouts yet'; return n; };
+  const kinds = h('div', { class: 'kinds', 'data-field': 'workouts' }, WORKOUTS.map(({ id, name, efforts, note }) => {
+    const mine = chosen.workouts[id];
+    const number = h('span', { 'aria-live': 'polite' });
+    const step = (by, sign, label) => h('button', { type: 'button', 'aria-label': `${label} ${small(name)}`, onclick: () => { mine.times += by; dirty = true; kinds.querySelector('.error')?.remove(); show(); } }, sign);
+    const [less, more] = [step(-1, '−', 'Less'), step(1, '+', 'More')];
+    const effort = h('div', { class: 'pick', role: 'group', 'aria-label': `How hard, ${small(name)}` }, efforts.map(([key, title]) => h('button', { type: 'button', onclick: () => { mine.effort = key; dirty = true; show(); } }, title)));
+    const rest = h('div', { class: 'picks' }, numberField('Minutes each time', `${id}-minutes`, mine.minutes),
+      efforts.length > 1 && h('div', { class: 'field' }, h('span', {}, 'How hard, mostly'), effort), note && h('p', { class: 'soft' }, note));
+    const show = () => {
+      number.textContent = mine.times ? `${mine.times} a week` : 'None';
+      less.disabled = mine.times === 0; more.disabled = mine.times === MOST_TIMES;
+      rest.hidden = !mine.times;
+      [...effort.children].forEach((b, i) => b.setAttribute('aria-pressed', String(efforts[i][0] === mine.effort)));
+      count();
+    };
+    show();
+    return h('div', { role: 'group', 'aria-label': name }, h('div', { class: 'kind' }, h('b', {}, name), h('div', { class: 'stepper' }, less, number, more)), rest);
+  }));
+  count();
+  let sure = Boolean(profile?.workouts); // no workouts at all is asked about once, in case they were missed
   const form = h('form', { novalidate: true, onsubmit: save },
     h('h2', {}, 'About you'),
     choice('male', 'Sex (for the formula)', [[true, 'Male'], [false, 'Female']]),
@@ -904,8 +931,7 @@ async function profileScreen() {
     h('div', { class: 'two' }, numberField('Height', 'cm', p.cm, '(cm)'), numberField('Weight', 'kg', p.kg, '(kg)')),
     h('h2', {}, 'Your lifestyle'),
     choice('steps', 'Apart from workouts, what is a normal day like?', STEPS.filter(([k]) => k !== 'unknown'), 'Roughly under 5,000 steps, 5,000 to 10,000, or over 10,000.'),
-    choice('times', 'How many workouts do you do in a week?', TIMES.map((n) => [n, String(n)])),
-    training,
+    h('h2', {}, 'Your workouts'), h('p', { class: 'soft' }, 'How many of each do you do in a usual week?'), kinds, plenty,
     h('details', { class: 'fold' }, h('summary', { class: 'open' }, 'More options'),
       h('div', { class: 'picks' }, numberField('Body fat', 'bodyfat', p.bodyfat, '(%, only to compare)'),
         h('div', { class: 'two' }, numberField('Protein', 'proteinPerKg', p.proteinPerKg, '(g per kg)'), numberField('Fat', 'fatPerKg', p.fatPerKg, '(g per kg)')))),
@@ -2863,7 +2889,8 @@ function cleanProfile(p) {
   if (!who || !isDay(p.born) || !between(ageOn(p.born, dayKey()), LIMITS.age)) return null;
   const day = (d) => (isDay(d) && d <= dayKey() ? d : dayKey());
   const w = p.workouts; // these three are new in format 13; without them the week from before is used
-  const workouts = w && TIMES.includes(w.times) && LENGTHS.includes(w.minutes) && EFFORTS.some(([k]) => k === w.effort) && { times: w.times, minutes: w.minutes, effort: w.effort };
+  const workouts = w && typeof w === 'object' && Object.fromEntries(WORKOUTS.filter(({ id, efforts }) => Number.isInteger(w[id]?.times) && between(w[id].times, [1, MOST_TIMES]) && between(w[id].minutes, LIMITS.minutes) && efforts.some(([k]) => k === w[id].effort))
+    .map(({ id }) => [id, { times: w[id].times, minutes: w[id].minutes, effort: w[id].effort }]));
   return { ...who, born: p.born, week: Object.fromEntries(WEEKDAYS.map((_, i) => [i, cleanSessions(p.week?.[i])])), own: cleanOwn(p.own), ...(workouts && { workouts }), since: day(p.since), settled: day(p.settled), ...(isDay(p.flat) && { flat: day(p.flat) }), ...(isDay(p.asked) && { asked: p.asked }), updatedAt: cleanTime(p.updatedAt) };
 }
 // A day keeps its own results, so they are read back as they were and not worked out again.

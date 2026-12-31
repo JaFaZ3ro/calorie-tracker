@@ -1392,14 +1392,16 @@ async function targetSums() {
     assert.equal(line({ offset: -150 }, []), '2070 150 220 65'); assert.equal(line({ bodyfat: null }, []), line({}, []));
   });
   await check('one target for every day: the average of a week', async () => {
-    const flat = (who, workouts) => T.calculateWeek({ ...PERSON, ...who }, T.weekOf(workouts)); const cal = (...a) => flat(...a).calories; const four = { times: 4, minutes: 60, effort: 'medium' };
-    assert.deepEqual(['slow', 'fast', 'same', 'gain'].map((goal) => cal({ goal }, four)), [2490, 2300, 2950, 3200]); near(flat({}, four).burn, 182.86); near(flat({}, four).change, -464.29);
-    assert.equal(cal({}, { ...four, times: 0 }), 2220); assert.equal(cal({}, { ...four, times: 7 }), T.calculate(PERSON, [{ met: 5, minutes: 60 }]).calories); // no workouts is a rest day, 7 is a workout day
-    for (const goal of ['slow', 'fast', 'same', 'gain']) for (const times of T.TIMES) for (const minutes of T.LENGTHS) for (const [effort] of T.EFFORTS) { // the same as averaging the old daily targets
-      const week = T.weekOf({ times, minutes, effort }); assert.equal(week.length, 7); assert.equal(week.filter((d) => d.length).length, times); const who = { ...PERSON, goal }; const one = T.calculateWeek(who, week);
+    const flat = (who, workouts) => T.calculateWeek({ ...PERSON, ...who }, T.weekOf(workouts)); const cal = (...a) => flat(...a).calories; const gym = (times) => ({ gym: { times, minutes: 60, effort: 'medium' } });
+    assert.deepEqual(['slow', 'fast', 'same', 'gain'].map((goal) => cal({ goal }, gym(4))), [2490, 2300, 2950, 3200]); near(flat({}, gym(4)).burn, 182.86); near(flat({}, gym(4)).change, -464.29);
+    assert.equal(cal({}, {}), 2220); assert.equal(cal({}, gym(7)), T.calculate(PERSON, [{ met: 5, minutes: 60 }]).calories); // no workouts is a rest day, 7 is a workout day
+    const mixed = { ...gym(4), run: { times: 2, minutes: 40, effort: 'steady' } }; near(flat({}, mixed).burn, 182.86 + 114.29); assert.equal(cal({}, mixed), 2660); near(T.averageBurn('run', mixed.run, 80), 114.29);
+    const lots = Object.fromEntries(T.WORKOUTS.map((k) => [k.id, { times: 3, minutes: k.minutes, effort: k.efforts[0][0] }])); assert.equal(T.weekOf(lots).flat().length, 15); assert(T.weekOf(lots).every((d) => d.length >= 1 && d.length <= 3));
+    for (const goal of ['slow', 'fast', 'same', 'gain']) for (const kind of T.WORKOUTS) for (const [effort] of kind.efforts) for (let times = 0; times <= 7; times++) { // the same as averaging the old daily targets
+      const week = T.weekOf({ [kind.id]: { times, minutes: kind.minutes, effort } }); assert.equal(week.filter((d) => d.length).length, times); const who = { ...PERSON, goal }; const one = T.calculateWeek(who, week);
       assert(Math.abs(one.calories - week.reduce((sum, d) => sum + T.calculate(who, d).calories, 0) / 7) <= 10); assert(one.calories >= one.resting);
     }
-    assert(T.calculateWeek({ ...PERSON, male: false, age: 30, cm: 165, kg: 60, goal: 'fast' }, T.weekOf({ ...four, times: 0 })).floored);
+    assert(T.calculateWeek({ ...PERSON, male: false, age: 30, cm: 165, kg: 60, goal: 'fast' }, T.weekOf({})).floored);
   });
   await check('never goes below resting burn on its own', async () => {
     const low = T.calculate({ ...PERSON, male: false, age: 30, cm: 165, kg: 60, goal: 'fast' }, []); assert(low.floored); assert.equal(low.calories, 1480); assert.equal(T.finish(low, { calories: 1300 }).targets.calories, 1300);
@@ -1435,12 +1437,13 @@ async function targetScreens(t) {
   const store = (name) => page.evaluate((s) => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const q = r.result.transaction(s).objectStore(s).getAll(); q.onsuccess = () => { r.result.close(); ok(q.result); }; }; }), name);
   await page.goto(url); await tab('Settings'); await imp({ ...SAMPLE, meals: [] }); await toast('5 added');
   await check('fills in the profile, and says what is missing', async () => {
-    await page.getByText('Work out my calories for me').click(); await h1('Your Profile'); assert.equal(await page.getByText('How hard is it').isVisible(), false); const go = () => press('Work out my calories'); await go(); await has('Choose one. The formula needs it.'); await press('Male');
+    await page.getByText('Work out my calories for me').click(); await h1('Your Profile'); assert.equal(await page.locator('.kinds .picks:not([hidden])').count(), 0); const more = async (name, n) => { for (let i = 0; i < n; i++) await press(`More ${name}`); }; const go = () => press('Work out my calories'); await go(); await has('Choose one. The formula needs it.'); await press('Male');
     await go(); await has('Enter your date of birth'); await page.locator('[name=born]').fill(`${new Date().getFullYear() - 12}-01-01`); await go(); await has('only for adults');
     await page.locator('[name=born]').fill(born); await page.locator('[name=cm]').fill('1.8'); await go(); await has('Enter your height in cm'); await page.locator('[name=cm]').fill('180');
     await go(); await has('Enter your weight in kg'); await page.locator('[name=kg]').fill('80'); await page.getByText('More options').click(); await page.locator('[name=bodyfat]').fill('90'); await go(); await has('or leave it empty'); await page.locator('[name=bodyfat]').fill('');
-    await go(); await has('Choose the one that is closest'); await press('On my feet some of the day'); await go(); await has('Choose how many, or 0'); await press('4'); await page.getByText('How hard is it').waitFor(); await seen('80-profile');
-    await page.setViewportSize({ width: 320, height: 568 }); await seen('81-profile-small'); await page.setViewportSize({ width: 393, height: 727 }); await go(); await toast('Now pick your goal'); await h1('Your Goal');
+    await go(); await has('Choose the one that is closest'); await press('On my feet some of the day'); await go(); await has('Add your workouts with +'); await more('running', 2); await has('2 workouts a week in total'); await press('Easy jog');
+    await more('gym, hypertrophy', 4); await page.locator('[name=gym-minutes]').fill('60'); await has('6 workouts a week in total'); await page.locator('.kinds').scrollIntoViewIfNeeded(); await seen('80-profile'); await page.locator('[name=run-minutes]').fill('0'); await go(); await has('Enter minutes from 1 to 600'); await page.locator('[name=run-minutes]').fill('40'); await press('Less running'); await press('Less running'); assert.equal(await page.getByRole('button', { name: 'Less running' }).isDisabled(), true); await has('4 workouts a week in total');
+    await page.setViewportSize({ width: 320, height: 568 }); await page.locator('.kinds').scrollIntoViewIfNeeded(); await seen('81-profile-small'); await page.setViewportSize({ width: 393, height: 727 }); await go(); await toast('Now pick your goal'); await h1('Your Goal');
   });
   await check('picking a goal sets the same target for every day', async () => {
     await top('2,950'); await has('You use about 2,950 calories a day'); for (const x of ['2,490', '2,300', '3,200', 'Lose about 0.4 kg a week', 'Stay about the same weight', 'Gain about 0.2 kg a week']) await page.locator('.goals').getByText(x).waitFor();
@@ -1451,6 +1454,10 @@ async function targetScreens(t) {
     assert.equal(await page.locator('main:not(.beside) .daytype').count(), 0); assert(!/Rest day|Strength|session|training/i.test(await page.locator('main:not(.beside)').innerText()));
     for (const n of [1, 2, 3, 4, 5, 6, 7]) { await page.goto(url + `#day/${day(-n)}`); await page.locator(`main:not(.beside) .head[data-day="${day(-n)}"]`).waitFor(); await top('2,490'); }
     await tab('Today'); await page.evaluate(() => { window.realHours = Date.prototype.getHours; Date.prototype.getHours = () => 22; }); await page.getByText('Suggest a meal', { exact: true }).click(); await has('You have 1,570 left today'); await has('About 1,000 calories'); await page.evaluate(() => { Date.prototype.getHours = window.realHours; }); await page.locator('.back').click(); await h1('Today');
+  });
+  await check('running and gym count by themselves, and the answers are remembered', async () => {
+    await page.goto(url + '#profile'); await h1('Your Profile'); assert.equal(await page.locator('[name=gym-minutes]').inputValue(), '60'); await has('4 a week'); await press('More running'); await press('More running'); await press('Work out my calories'); await h1('Your Goal'); await top('2,660'); await page.getByText('How this was calculated').click(); await page.locator('.sums').getByText('2 a week, 40 minutes, steady').waitFor(); await page.locator('.sums').getByText('+114').waitFor(); await seen('87-running');
+    await page.goto(url + '#profile'); await h1('Your Profile'); await press('Less running'); await press('Less running'); await press('Work out my calories'); await h1('Your Goal'); await top('2,490');
   });
   await check('own numbers: for every day, marked, carbs never below zero, and reset', async () => {
     const own = async (k, v) => page.locator(`form [name=${k}]`).fill(v); const goal = async () => { await tab('Settings'); await page.getByText('Your goal: lean slowly').click(); await h1('Your Goal'); }; const mine = async () => (await store('settings')).find((s) => s.key === 'profile').value.own;
@@ -1466,7 +1473,7 @@ async function targetScreens(t) {
     const weekday = (n) => new Date(`${day(n)}T12:00`).getDay(); // only the weekday of yesterday had a session, so the days differ
     await page.evaluate(([from, on, session]) => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const s = r.result.transaction('settings', 'readwrite').objectStore('settings'); s.get('profile').onsuccess = (e) => { const { flat, workouts, own, ...old } = e.target.result.value; s.put({ key: 'profile', value: { ...old, bodyfat: 20, week: { [on]: [session] }, presets: {}, settled: from } }).onsuccess = () => { r.result.close(); ok(); }; }; }; }), [day(3), weekday(1), STRENGTH]);
     await page.goto(url + '#today'); await page.reload(); await h1('Today'); await top('of 2,280 eaten'); await has('now the same every day'); await seen('84-updated'); const before = (await store('days')).filter((d) => d.date < day(0)); assert.deepEqual(before.map((d) => d.targets.calories), [2220, 2220, 2630]); assert(before.every((d) => d.who.kg === 80 && d.calc.check)); assert.equal(before[2].sessions[0].name, 'Strength');
-    await page.getByText('Answer them').click(); await h1('Your Profile'); await page.locator('[name=kg]').fill('100'); await press('Work out my calories'); await has('Choose how many, or 0'); await press('4'); await press('Work out my calories'); await toast('Past days stay'); await h1('Your Goal');
+    await page.getByText('Answer them').click(); await h1('Your Profile'); await page.locator('[name=kg]').fill('100'); await press('Work out my calories'); await has('Add your workouts with +'); for (let i = 0; i < 4; i++) await press('More gym, hypertrophy'); await page.locator('[name=gym-minutes]').fill('60'); await press('Work out my calories'); await toast('Past days stay'); await h1('Your Goal');
     await tab('Today'); await top('of 2,910 eaten'); assert.equal(await page.getByText('now the same every day').count(), 0); assert.deepEqual((await store('days')).filter((d) => d.date < day(0)), before);
     await tab('History'); await has('Each bar fills up at that day’s target'); const bar = (n) => page.locator('.days .daybar').nth(n).evaluate((el) => [...el.children].map((i) => Math.round(parseFloat(i.style.width)))); assert.deepEqual(await bar(1), [87]); assert(Math.abs((await bar(2))[0] - 82.5) <= 1); /* 2,300 of 2,630, and 1,650 of 2,000 from before the profile */
     await tab('Settings'); await page.getByRole('link', { name: 'Your profile' }).click(); await page.locator('[name=kg]').fill('80'); await press('Work out my calories'); await toast('Profile saved');
