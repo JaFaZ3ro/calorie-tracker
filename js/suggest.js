@@ -50,7 +50,7 @@ export function startCalories(targets, eaten, now) {
 export function aimFor(calories, focus, targets, eaten) {
   const left = Object.fromEntries(KEYS.map((k) => [k, targets[k] == null ? null : tidy(targets[k] - eaten[k])]));
   const room = Math.max(0, left.calories);
-  const aim = { calories, focus };
+  const aim = { calories, focus, ...(targets.marks && { marks: true }) };
   for (const k of ['protein', 'carbs', 'fat']) {
     aim[k] = left[k] == null ? null : Math.max(0, left[k]) * (room ? Math.min(1, calories / room) : 1) + Math.max(0, calories - room) * targets[k] / targets.calories;
   }
@@ -76,6 +76,9 @@ export function distance(n, share) {
   const below = Math.max(0, share.calories - n.calories);
   const size = Math.max(150, share.calories);
   if (share.want) return (4 * missed(n, share.want) * PER[share.want.k] + 3 * over + 2 * below + (share.want.k === 'protein' ? 0 : short)) / size;
+  if (share.marks) { // protein and carbs are the least, fat is the most: more of one or less of the other is fine
+    return (4 * short + 3 * over + 6 * Math.max(0, share.carbs - n.carbs) + 13.5 * Math.max(0, n.fat - share.fat) + below) / size;
+  }
   const away = (k, per) => (share[k] == null ? 0 : Math.abs(n[k] - share[k]) * per);
   const under = share.focus || share.carbs == null || share.fat == null ? below : 0; // else carbs and fat already say so
   return (4 * short + 3 * over + away('carbs', 4) + away('fat', 9) + under) / size;
@@ -90,7 +93,7 @@ export function whatIsOff(n, share) {
   if (!want && share.protein != null && -gap('protein') > Math.max(5, share.protein * 0.15)) off.push(`${Math.round(-gap('protein'))} g short on protein`);
   if (gap('calories') > Math.max(25, share.calories * 0.05)) off.push(`${Math.round(gap('calories')).toLocaleString()} calories over`);
   for (const [k, least] of want ? [] : [['carbs', 12], ['fat', 6]]) {
-    if (share[k] == null) continue;
+    if (share[k] == null || (share.marks && (k === 'carbs' ? gap(k) > 0 : gap(k) < 0))) continue;
     if (Math.abs(gap(k)) > Math.max(least, share[k] * 0.25)) off.push(`${Math.round(Math.abs(gap(k)))} g ${gap(k) > 0 ? 'over' : 'short'} on ${k}`);
   }
   if (-gap('calories') > (share.focus ? Math.max(50, share.calories * 0.1) : Math.max(120, share.calories * 0.25))) off.push(`${Math.round(-gap('calories')).toLocaleString()} calories under`);

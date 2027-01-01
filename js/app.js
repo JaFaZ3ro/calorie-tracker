@@ -7,7 +7,7 @@ import {
 import { measuresOf, amountOn, withAmount, scaled, tidyCount, loggedName } from './amounts.js';
 import { PLACES, GROUPS, groupOf, mealAt, CALORIE_RANGE, startCalories, aimFor, findIdeas, countHidden, homeItems, amountText, loadHomeMeals } from './suggest.js';
 import { COUNTS, POWDER, powderItem, totalOf, shapeOf, shareOf, planDay, refit, othersFor, isAvoided } from './plan.js';
-import { WORKOUTS, MOST_TIMES, GOALS, STEPS, PER_KG, LIMITS, KCAL_PER_KG, ageOn, calculate, calculateWeek, weekOf, averageBurn, finish, weekAverage, calibrate, isFarOff, averageWeek, WEEK_NEEDS } from './targets.js';
+import { WORKOUTS, MOST_TIMES, GOALS, STEPS, PER_KG, LIMITS, KCAL_PER_KG, ageOn, calculate, calculateWeek, weekOf, averageBurn, finish, weekAverage, calibrate, isFarOff, averageWeek, WEEK_NEEDS, FAT_PART, SPARE, canMark, judge } from './targets.js';
 import { tidyCode, typedCode, startCamera, stopCamera, askOpenFoodFacts, isComplete, labelStart, fromLabel, scannedPortions } from './barcode.js';
 
 const APP = 'calorie-tracker';
@@ -118,10 +118,16 @@ async function lastWeek() {
     const date = shiftDay(dayKey(), -n);
     const [entries, { targets }] = await Promise.all([db.entriesOn(date), planOn(date)]);
     const cheat = isCheat(cheats, date);
-    return { date, cheat, eaten: entries.length && !cheat ? totalsOf(entries) : null, targets };
+    return { date, cheat, eaten: entries.length && !cheat ? totalsOf(entries) : null, targets, verdict: !cheat && verdictOn(entries, targets) };
   }));
-  return { days, ...averageWeek(days) };
+  const judged = days.filter((d) => d.verdict && d.verdict.good !== null);
+  return { days, ...averageWeek(days), good: judged.filter((d) => d.verdict.good).length, judged: judged.length };
 }
+// Was it a good day? Only for days with marks (targets.marks), which began with version 36, and only with food logged.
+const verdictOn = (entries, targets) => (entries.length && targets?.marks ? judge(totalsOf(entries), targets, GRAMS.filter((k) => entries.some((e) => e[k] == null))) : null);
+const missText = ({ k, by }) => (k === 'calories' ? `${whole(by)} calories over` : `${k} ${grams(by)} g ${k === 'fat' ? 'over' : 'short'}`);
+const verdictText = ({ good, misses, unsure }) => (good ? 'Good day' : good === null ? `Can’t tell: some food has no number for ${listed(unsure.map((u) => u.k))}` : `Missed: ${listed(misses.map(missText))}`);
+const verdictLine = (v) => h('span', { class: v.good ? 'verdict good' : 'verdict' }, verdictText(v));
 // How far the average is from its target: red when it is well over, amber when it is far under, green in between. The + or − says the same without the colour.
 const offTag = ({ diff, high, low }) => h('span', { class: high ? 'tag high' : low ? 'tag low' : 'tag' }, diff ? signed(diff) : '±0');
 const offWords = ({ diff }) => (diff ? `${whole(Math.abs(diff))} ${diff > 0 ? 'over' : 'under'} your average target` : 'exactly your average target');
@@ -280,7 +286,11 @@ async function supplementsScreen() {
 }
 
 // On a day that has ended it only says what was eaten, so nothing is left or over (final). On a cheat day there are no numbers at all.
-function summary(total, wanted, week, final, cheat) {
+function summary(total, wanted, week, final, cheat, verdict) {
+  const beside = wanted?.calories > 0 && (week?.judged ? h('a', { class: 'weekly', href: '#history', 'aria-label': `Good days: ${week.good} of the last ${week.judged} with food. Open History` }, h('span', { class: 'soft' }, 'Good days'), h('b', {}, `${week.good} of ${week.judged}`))
+    : week?.eaten && h('a', { class: 'weekly', href: '#history', 'aria-label': `7-day average: ${whole(week.eaten.calories)} calories, ${offWords(week)}. Open History` },
+      h('span', { class: 'soft' }, '7-day average'), h('span', {}, h('b', {}, whole(week.eaten.calories)), offTag(week))));
+  if (wanted?.marks && !final) return marksSummary(total, wanted, beside);
   const targets = final ? null : wanted;
   const goal = targets?.calories;
   const left = goal ? Math.round(goal) - Math.round(total.calories) : null;
@@ -289,16 +299,31 @@ function summary(total, wanted, week, final, cheat) {
       cheat ? h('p', { class: 'bigword' }, 'Nothing is counted') : h('div', {}, h('p', { class: 'big' }, whole(goal ? Math.abs(left) : total.calories)),
         h('p', { class: 'bigword' }, final ? 'calories eaten' : !goal ? 'calories' : left < 0 ? 'calories over' : 'calories left')),
       h('div', { class: 'leftside' },
-        wanted?.calories > 0 && week?.eaten && h('a', { class: 'weekly', href: '#history', 'aria-label': `7-day average: ${whole(week.eaten.calories)} calories, ${offWords(week)}. Open History` },
-          h('span', { class: 'soft' }, '7-day average'), h('span', {}, h('b', {}, whole(week.eaten.calories)), offTag(week))),
+        beside,
         goal > 0 && h('p', { class: 'soft' }, `${whole(total.calories)} of ${whole(goal)} eaten`))),
     goal > 0 && dayBar(total.calories, goal),
+    !cheat && verdict && h('p', {}, verdictLine(verdict)),
     !cheat && h('div', { class: 'macros' }, MACROS.map(([key, label]) => {
       const t = targets?.[key];
       return h('div', {}, label, h('div', {}, h('b', {}, grams(total[key])), h('span', {}, t ? ` / ${grams(t)} g` : ' g')),
         t > 0 && h('div', { class: 'bar' }, h('i', { style: `width:${Math.min(100, total[key] / t * 100)}%` })),
         t > 0 && h('small', {}, `${grams(Math.abs(Math.round((t - total[key]) * 10) / 10))} g ${total[key] > t ? 'over' : 'left'}`));
     })));
+}
+
+// Protein and carbs to reach and fat to stay under, with the calories as one small line.
+function marksSummary(total, targets, beside) {
+  const over = Math.round(total.calories) - Math.round(targets.calories);
+  return h('div', { class: 'left' },
+    h('div', { class: 'macros marks' }, MACROS.map(([k, label]) => {
+      const gap = Math.round((total[k] - targets[k]) * 10) / 10;
+      const most = k === 'fat';
+      return h('div', {}, label, h('div', {}, h('b', {}, grams(total[k])), ' g'), h('span', {}, `${most ? 'at most' : 'at least'} ${grams(targets[k])} g`),
+        h('div', { class: most && gap > 0 ? 'bar toomuch' : 'bar' }, h('i', { style: `width:${targets[k] ? Math.min(100, total[k] / targets[k] * 100) : 100}%` })),
+        h('small', {}, !most && gap >= 0 ? [icon('M5 12.5l4.5 4.5L19 7.5'), 'Reached'] : gap > 0 ? h('span', { class: 'tag high' }, `${grams(gap)} g over`) : `${grams(Math.abs(gap))} g ${most ? 'left' : 'to go'}`));
+    })),
+    h('div', { class: 'leftrow small' }, h('div', {}, h('p', { class: 'soft' }, 'Calories'), h('p', {}, `${whole(total.calories)} of ${whole(targets.calories)} eaten`, over > 0 && over <= SPARE && `, ${whole(over)} over`, over > SPARE && h('span', { class: 'tag high' }, `${whole(over)} over`))), beside),
+    dayBar(total.calories, targets.calories));
 }
 
 const macroLine = (e) => MACROS.filter(([k]) => e[k] != null).map(([k, label]) => `${label} ${grams(e[k])}`).join(', ');
@@ -660,7 +685,7 @@ async function dayScreen(date) {
   const hasTargets = targets && ['calories', 'protein', 'carbs', 'fat'].some((k) => targets[k]);
   const page = [
     h('div', { class: 'head', 'data-day': date }, h('h1', { tabindex: -1 }, near ? dayLabel(date) : WEEKDAYS[toDate(date).getDay()]), datePicker(date),
-      summary(total, targets, week, cheat || ended, cheat),
+      summary(total, targets, week, cheat || ended, cheat, ended && verdictOn(entries, targets)),
       !ahead && h('button', { type: 'button', class: 'cheat', 'aria-pressed': String(cheat), onclick: guard(() => setCheat(date, targets?.calories > 0), 'Not saved. Try again.') }, cheat && icon('M5 12.5l4.5 4.5L19 7.5'), 'Cheat day')),
     installNote(),
     isToday && !cheat && profile && !profile.workouts && h('p', { class: 'note' }, 'Your target is now the same every day. A few questions make it fit you. ', h('a', { href: '#profile' }, 'Answer them')),
@@ -701,19 +726,20 @@ function dayFrom(profile, date, kept) {
   const who = { male, age: ageOn(profile.born, date), cm, kg, bodyfat, steps, goal, proteinPerKg, fatPerKg, offset };
   if (!(profile.flat <= date)) return makeDay(who, date, { sessions: kept?.custom ? kept.sessions : profile.week?.[toDate(date).getDay()] ?? [], custom: kept?.custom, own: kept?.own });
   const week = profile.workouts ? weekOf(profile.workouts) : WEEKDAYS.map((_, i) => profile.week?.[i] ?? []); // until the questions are answered, the week set up before
-  const [calc, own] = [calculateWeek(who, week), profile.own ?? {}];
+  const [calc, own] = [calculateWeek(who, week, profile.marks <= date), profile.own ?? {}]; // profile.marks is the first day with protein and carbs to reach and fat to stay under
   return { date, who, sessions: [], custom: false, own, calc, ...finish(calc, own) };
 }
 // Days that have ended are saved as they were. This runs before anything about the profile can change.
 async function settle() {
   const profile = await db.getSetting('profile');
   const today = dayKey();
-  if (!profile || (profile.flat && profile.settled >= today)) return profile;
+  if (!await db.getSetting('marks')) await db.putSetting('marks', today); // the same for targets the owner typed
+  if (!profile || (profile.flat && profile.marks && profile.settled >= today)) return profile;
   const kept = new Map((await db.allDays()).map((d) => [d.date, d]));
   const oldest = shiftDay(today, -400);
   const days = [];
   for (let date = profile.settled > oldest ? profile.settled : oldest; date < today; date = shiftDay(date, 1)) days.push({ ...dayFrom(profile, date, kept.get(date)), updatedAt: Date.now() });
-  const settled = { ...profile, settled: today, flat: profile.flat ?? today };
+  const settled = { ...profile, settled: today, flat: profile.flat ?? today, marks: profile.marks ?? today };
   await db.putDays(days, settled);
   return settled;
 }
@@ -722,14 +748,16 @@ let saving = Promise.resolve();
 const inTurn = (work) => { const next = saving.then(work); saving = next.catch(() => {}); return next; };
 const saveProfile = (change) => inTurn(async () => {
   const now = await settle();
-  const profile = { proteinPerKg: PER_KG.protein, fatPerKg: PER_KG.fat, offset: 0, goal: 'same', own: {}, since: dayKey(), settled: dayKey(), flat: dayKey(), ...now, ...change, updatedAt: Date.now() };
+  const profile = { proteinPerKg: PER_KG.protein, fatPerKg: PER_KG.fat, offset: 0, goal: 'same', own: {}, since: dayKey(), settled: dayKey(), flat: dayKey(), marks: dayKey(), ...now, ...change, updatedAt: Date.now() };
   await db.putSetting('profile', profile);
   return profile;
 });
 
+const asMarks = (typed, from, date) => (from <= date && canMark(typed) ? { ...typed, marks: true } : typed);
 // The targets for any day. Before the profile was filled in, and on days from before it, it is the one set of targets the owner typed.
 async function planOn(date) {
-  const [profile, typed] = [await inTurn(settle), await db.getSetting('targets')];
+  const profile = await inTurn(settle);
+  const typed = asMarks(await db.getSetting('targets'), await db.getSetting('marks'), date);
   if (!profile) return { targets: typed };
   const kept = await db.getDay(date);
   return date < dayKey() ? { profile, ...(kept ?? { targets: typed }) } : { profile, ...dayFrom(profile, date, kept) };
@@ -757,9 +785,9 @@ function breakdown({ who, calc, own, targets }, workouts) {
     calc.offset !== 0 && line('Your adjustment', signed(calc.offset), 'From your weight trend'),
     calc.floored && line('Not below resting burn', whole(calc.calories), 'It came out lower, so it stops here'),
     line('Calories', whole(targets.calories), mark('calories') ?? (own.carbs != null ? 'Added up from the grams, because you set carbs' : 'Rounded to the nearest 10')),
-    line('Protein', `${grams(targets.protein)} g`, mark('protein') ?? `${who.proteinPerKg} g for each kg`),
-    line('Fat', `${grams(targets.fat)} g`, mark('fat') ?? `${who.fatPerKg} g for each kg`),
-    line('Carbs', `${grams(targets.carbs)} g`, mark('carbs') ?? 'The calories that are left, to the nearest 5 g')),
+    line('Protein', `${grams(targets.protein)} g`, mark('protein') ?? `At least: ${who.proteinPerKg} g for each kg`),
+    line('Fat', `${grams(targets.fat)} g`, mark('fat') ?? `At most: ${FAT_PART * 100}% of the calories, to the nearest 5 g`),
+    line('Carbs', `${grams(targets.carbs)} g`, mark('carbs') ?? 'At least: the calories that are left, to the nearest 5 g')),
   h('p', { class: 'soft' }, 'Your workouts are already in here, with effort figures from the 2024 Adult Compendium of Physical Activities where you didn’t give your own. Don’t add calories from a watch on top. Rounding can put the grams about 10 calories off the total. These are estimates, not medical advice.'));
 }
 // What a target does to the weight, roughly
@@ -779,11 +807,13 @@ async function goalScreen() {
   const result = h('p', { class: 'soft', 'aria-live': 'polite' });
   const keep = async (change) => { profile = await saveProfile(change); show(); };
   const readOwn = () => Object.fromEntries(NUMBERS.map((k) => [k, readNumber(boxes[k].value)]).filter(([, n]) => n != null));
+  // Grams typed in can quietly add up to something else than the goal.
+  const farText = (targets, own) => { const more = targets.calories - day.calc.calories; return own.carbs != null && Math.abs(more) >= 50 ? ` That is ${whole(Math.abs(more))} ${more > 0 ? 'more' : 'less'} than your goal’s ${whole(day.calc.calories)}.` : ''; };
   function preview() {
     const own = readOwn();
     if (Object.values(own).some(Number.isNaN)) return result.replaceChildren('');
     const { targets, short } = finish(day.calc, own);
-    result.replaceChildren(short ? shortText({ short }) : `${whole(targets.calories)} calories: ${aimText(targets)}.${own.carbs != null ? ` Calories come from your grams because you set carbs.${own.calories != null ? ' The calories you typed aren’t used.' : ''}` : ''}${targets.calories < day.calc.resting ? ` That is below your resting burn of ${whole(day.calc.resting)}.` : ''}`);
+    result.replaceChildren(short ? shortText({ short }) : `${whole(targets.calories)} calories: ${aimText(targets)}.${own.carbs != null ? ` Calories come from your grams because you set carbs.${own.calories != null ? ' The calories you typed aren’t used.' : ''}` : ''}${farText(targets, own)}${targets.calories < day.calc.resting ? ` That is below your resting burn of ${whole(day.calc.resting)}.` : ''}`);
   }
   const pickGoal = (goal) => guard(async () => {
     const cleared = ownKeys(profile.own).length > 0;
@@ -797,10 +827,11 @@ async function goalScreen() {
     day = dayFrom(profile, dayKey());
     const { targets, calc } = day;
     top.replaceChildren(h('p', { class: 'big' }, whole(targets.calories)), h('p', { class: 'bigword' }, 'calories every day'),
-      h('div', { class: 'macros' }, MACROS.map(([k, label]) => h('div', {}, label, h('div', {}, h('b', {}, `${grams(targets[k])} g`))))),
+      h('div', { class: 'macros' }, MACROS.map(([k, label]) => h('div', {}, label, h('div', {}, h('b', {}, `${grams(targets[k])} g`)), h('small', {}, k === 'fat' ? 'at most' : 'at least')))),
       ...(ownText(day.own) ? [h('p', { class: 'soft mine' }, ownText(day.own))] : []));
     notes.replaceChildren(...[
       shortText(day),
+      farText(targets, day.own) && `Your own grams add up to ${whole(targets.calories)} calories.${farText(targets, day.own)}`,
       calc.floored && ownKeys(day.own).length === 0 && 'This goal came out below your resting burn, so the target stops there.',
       targets.calories < calc.resting && `You set this below your resting burn of ${whole(calc.resting)}. That is very low, so go easy with it.`,
     ].filter(Boolean).map((text) => h('p', { class: 'note' }, text)));
@@ -846,7 +877,7 @@ async function goalScreen() {
     h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Your Goal'), top),
     !profile.workouts && h('p', { class: 'note' }, 'This uses the average of the week you had set up before. ', h('a', { href: '#profile' }, 'Answer a few questions')),
     notes,
-    h('section', {}, need, goals),
+    h('section', {}, need, goals, h('p', { class: 'soft' }, `A good day reaches your protein and carbs, stays within your fat, and goes no more than ${SPARE} calories over.`)),
     h('section', {}, h('details', { class: 'fold' }, h('summary', { class: 'open' }, 'How this was calculated'), how),
       h('details', { class: 'fold', open: ownKeys(profile.own).length > 0 }, h('summary', { class: 'open' }, 'Set your own numbers'), form),
       h('a', { class: 'open', href: '#profile' }, 'Your profile')),
@@ -878,7 +909,7 @@ async function profileScreen() {
     if (chosen.male == null) return ask('male', 'Choose one. The formula needs it.');
     const born = form.elements.born.value;
     if (!isDay(born) || !between(ageOn(born, dayKey()), LIMITS.age)) return showError(form, 'born', isDay(born) && ageOn(born, dayKey()) < 18 ? 'These sums are only for adults, 18 and over.' : 'Enter your date of birth.');
-    const wants = { cm: 'your height in cm, like 175', kg: 'your weight in kg, like 80.5', bodyfat: 'body fat as a percentage from 3 to 60, or leave it empty', proteinPerKg: 'protein from 0.5 to 4 g per kg', fatPerKg: 'fat from 0.3 to 3 g per kg' };
+    const wants = { cm: 'your height in cm, like 175', kg: 'your weight in kg, like 80.5', bodyfat: 'body fat as a percentage from 3 to 60, or leave it empty', proteinPerKg: 'protein from 0.5 to 4 g per kg' };
     const numbers = {};
     for (const [key, what] of Object.entries(wants)) {
       const n = readNumber(form.elements[key].value);
@@ -934,7 +965,7 @@ async function profileScreen() {
     h('h2', {}, 'Your workouts'), h('p', { class: 'soft' }, 'How many of each do you do in a usual week?'), kinds, plenty,
     h('details', { class: 'fold' }, h('summary', { class: 'open' }, 'More options'),
       h('div', { class: 'picks' }, numberField('Body fat', 'bodyfat', p.bodyfat, '(%, only to compare)'),
-        h('div', { class: 'two' }, numberField('Protein', 'proteinPerKg', p.proteinPerKg, '(g per kg)'), numberField('Fat', 'fatPerKg', p.fatPerKg, '(g per kg)')))),
+        numberField('Protein', 'proteinPerKg', p.proteinPerKg, '(g per kg)'))),
     h('button', { class: 'btn main', type: 'submit' }, 'Work out my calories'));
   return [
     h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'Your Profile'), h('p', { class: 'soft' }, 'A few questions to work out your average calories. It stays on this phone and in the backups you export.')),
@@ -1862,9 +1893,13 @@ let amounts = []; // how much of each food in it
 
 const gramsLeft = (n) => `${whole(Math.abs(n))}\u00a0g${n < 0 ? ' over' : ''}`;
 // What the meal should be: only what was asked for, or protein, carbs and fat to fit the day.
-const aimText = (n) => (n.want ? `${n.want.least ? 'At least' : 'At most'} ${whole(n.want.grams)} g ${n.want.k}` : MACROS.filter(([k]) => n[k] != null).map(([k, label]) => `${label} ${whole(n[k])}`).join(', '));
+const aimText = (n) => (n.marks && !n.want ? `At least ${whole(n.protein)} g protein and ${whole(n.carbs)} g carbs, at most ${whole(n.fat)} g fat` : n.want ? `${n.want.least ? 'At least' : 'At most'} ${whole(n.want.grams)} g ${n.want.k}` : MACROS.filter(([k]) => n[k] != null).map(([k, label]) => `${label} ${whole(n[k])}`).join(', '));
 // What the day looks like after eating it.
-const leftText = (n) => {
+const leftText = (n, marks) => {
+  if (marks) {
+    const more = ['protein', 'carbs'].filter((k) => Math.round(n[k]) > 0).map((k) => `${whole(n[k])} g ${k}`);
+    return `${n.calories < 0 ? `Takes you ${whole(-n.calories)} calories over your goal` : `Leaves ${whole(n.calories)} calories`}, with ${more.length ? `${listed(more)} to go` : 'protein and carbs reached'} and ${n.fat < 0 ? `fat ${whole(-n.fat)} g over` : `room for ${whole(n.fat)} g fat`}`;
+  }
   const rest = MACROS.filter(([k]) => n[k] != null).map(([k, label]) => `${n.calories < 0 ? label : label.toLowerCase()} ${gramsLeft(n[k])}${n.calories < 0 && n[k] >= 0 ? ' left' : ''}`).join(', ');
   return n.calories < 0 ? `Takes you ${whole(-n.calories)} calories over today. ${rest}` : [`Leaves ${whole(n.calories)} calories`, rest].filter(Boolean).join(', ');
 };
@@ -1970,7 +2005,7 @@ async function ideasScreen() {
         i.says.length > 0 && h('span', { class: 'swap' }, `With ${i.says.join(' and ')}`),
         h('span', { class: 'macro' }, macroLine(i.numbers)),
         i.off.length > 0 && h('span', { class: 'off' }, i.off.join(', ')),
-        h('span', { class: 'detail' }, leftText(i.after)),
+        h('span', { class: 'detail' }, leftText(i.after, targets.marks)),
         h('span', { class: 'detail' }, `Source: ${i.source.replace('the ingredients you chose', 'its ingredients').replace('your changes', 'the changes')}`)),
       h('span', { class: 'cal' }, whole(i.numbers.calories), h('small', {}, 'calories'))))))
       : h('p', { class: 'empty' }, 'No ideas match what you chose. Go back and try Either or turn something off, or check what you leave out in Settings.'),
@@ -2051,7 +2086,7 @@ async function ideaScreen(when) {
     sum.replaceChildren(h('b', {}, `${whole(n.calories)} calories`), h('span', {}, macroLine(n)));
     const left = Object.fromEntries(NUMBERS.map((k) => [k, targets?.[k] == null ? null : Math.round((targets[k] - eaten[k] - n[k]) * 10) / 10]));
     after.hidden = left.calories == null || Boolean(ahead || plan?.done);
-    after.textContent = left.calories == null ? '' : `${leftText(left)}.`;
+    after.textContent = left.calories == null ? '' : `${leftText(left, targets.marks)}.`;
     add.disabled = !items().length || Boolean(plan?.done);
     keep.replaceChildren(...(i.type === 'saved' && !changed() && !plan ? [] : [keepIdea(made)]));
     if (focus) (ul.querySelector(`[data-at="${focus}"]:not(:disabled)`) ?? ul.querySelector(`[data-at^="${parseInt(focus, 10)}"]:not(:disabled)`))?.focus({ preventScroll: true });
@@ -2187,7 +2222,7 @@ async function dayPlanScreen(date) {
   const old = !sameNumbers(plan.targets, targets);
   again.classList.toggle('main', !old);
   dock.replaceChildren(again, ...(old ? [fit] : []));
-  const off = [Math.abs(gap) > targets.calories * 0.05 && `${whole(Math.abs(gap))} calories ${gap < 0 ? 'under' : 'over'}`, short > targets.protein * 0.05 && `${short} g short on protein`].filter(Boolean);
+  const off = [Math.abs(gap) > targets.calories * 0.05 && `${whole(Math.abs(gap))} calories ${gap < 0 ? 'under' : 'over'}`, ...(targets.marks ? judge(total, targets).misses.filter((m) => m.k !== 'calories').map(missText) : [short > targets.protein * 0.05 && `${short} g short on protein`])].filter(Boolean);
   top.replaceChildren(
       h('div', { class: 'leftrow' }, h('div', {}, h('p', { class: 'big' }, whole(total.calories)), h('p', { class: 'bigword' }, 'calories planned')), h('p', { class: 'soft' }, `Target ${whole(targets.calories)}`)),
       h('div', { class: 'macros' }, MACROS.map(([k, label]) => h('div', {}, label, h('div', {}, h('b', {}, whole(total[k])), h('span', {}, targets[k] ? ` / ${whole(targets[k])} g` : ' g'))))));
@@ -2612,8 +2647,16 @@ function weekChart(week) {
     h('p', { class: 'soft weeknote' }, `Averages of the last 7 days, without today. Each line is that day’s target.${missing.length ? ` Nothing logged on ${listed(missing)}, so ${missing.length > 1 ? 'they don’t' : 'it doesn’t'} count.` : ''}${cheated.length ? ` ${listed(cheated)} ${cheated.length > 1 ? 'were cheat days, so they don’t' : 'was a cheat day, so it doesn’t'} count.` : ''}`));
 }
 
+// Good days can go a little over, so a week of them can still slow things down. Said only when the average really is over.
+function weekNotes(week, goal) {
+  const over = week.judged > 0 && week.high && week.diff;
+  return [
+    week.judged > 0 && h('p', { class: 'weeknote' }, h('b', {}, `Good days: ${week.good} of ${week.judged}`)),
+    over && h('p', { class: 'soft weeknote' }, `Your average is ${whole(over)} calories over your goal. A good day can go up to ${SPARE} over, but doing that most days ${{ slow: 'slows down your weight loss', fast: 'slows down your weight loss', same: 'slowly adds weight', gain: 'adds weight faster than planned' }[goal] ?? 'adds up'}.`)];
+}
+
 async function historyScreen() {
-  const [entries, targets, profile, kept, week, cheats] = await Promise.all([db.allEntries(), db.getSetting('targets'), inTurn(settle), db.allDays(), lastWeek(), db.getSetting('cheat')]);
+  const [entries, targets, profile, kept, week, cheats, marks] = await Promise.all([db.allEntries(), db.getSetting('targets'), inTurn(settle), db.allDays(), lastWeek(), db.getSetting('cheat'), db.getSetting('marks')]);
   const plans = new Map(kept.map((d) => [d.date, d]));
   const days = new Map();
   for (const e of entries) days.set(e.date, [...(days.get(e.date) ?? []), e]);
@@ -2621,9 +2664,12 @@ async function historyScreen() {
   const sorted = [...days].sort(([a], [b]) => (a < b ? 1 : -1)).map(([date, list]) => ({ date, list, total: totalsOf(list) }));
   const biggest = Math.max(0, ...sorted.map((d) => d.total.calories));
   // Each day against its own target. With no target, bars compare with the biggest day.
-  const goalOn = (date) => (profile && date >= dayKey() ? dayFrom(profile, date, plans.get(date)) : plans.get(date))?.targets.calories || targets?.calories || biggest;
-  const page = [h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'History'), sorted.length > 0 && weekChart(week)),
-    sorted.length > 0 && h('p', { class: 'soft plainweight' }, `${profile ? 'Each bar fills up at that day’s target. ' : targets?.calories ? `Each bar fills up at ${whole(targets.calories)} calories. ` : ''}Tap a day to see its foods.`)];
+  // A day with marks has a verdict in place of the bar.
+  const targetsOn = (date) => (profile && date >= dayKey() ? dayFrom(profile, date, plans.get(date)) : plans.get(date))?.targets ?? asMarks(targets, marks, date);
+  const goalOn = (date) => targetsOn(date)?.calories || targets?.calories || biggest;
+  const bars = sorted.some((d) => d.list.length && !targetsOn(d.date)?.marks);
+  const page = [h('div', { class: 'head' }, h('h1', { tabindex: -1 }, 'History'), sorted.length > 0 && weekChart(week), sorted.length > 0 && weekNotes(week, profile?.goal)),
+    sorted.length > 0 && h('p', { class: 'soft plainweight' }, `${!bars ? '' : profile ? 'Each bar fills up at that day’s target. ' : targets?.calories ? `Each bar fills up at ${whole(targets.calories)} calories. ` : ''}Tap a day to see its foods.`)];
   if (!sorted.length) {
     page.push(h('p', { class: 'empty soft' }, 'No days yet. Each day you log food will show up here.'), h('a', { class: 'btn main', href: '#add' }, 'Add food'));
   }
@@ -2636,11 +2682,13 @@ async function historyScreen() {
       list = h('ul', { class: 'list days' });
       page.push(h('h2', { class: 'month' }, name), list);
     }
+    const marked = targetsOn(date)?.marks;
+    const verdict = marked && date < dayKey() && verdictOn(foods, targetsOn(date));
     list.append(h('li', {}, h('a', { href: `#day/${date}` },
-      h('span', {}, h('span', { class: 'name' }, dayName(date)), isCheat(cheats, date) && h('span', { class: 'cheated' }, 'Cheat day'),
+      h('span', {}, h('span', { class: 'name' }, dayName(date)), isCheat(cheats, date) && h('span', { class: 'cheated' }, 'Cheat day'), verdict && h('div', {}, verdictLine(verdict)),
         h('div', { class: 'detail' }, isCheat(cheats, date) ? 'Not counted' : !foods.length ? 'Nothing logged' : MACROS.map(([k, label]) => `${label} ${whole(total[k])}`).join(', '))),
-      foods.length > 0 && h('span', { class: 'cal' }, whole(total.calories), h('small', {}, 'calories')),
-      foods.length > 0 && dayBar(total.calories, goalOn(date)))));
+      foods.length > 0 && h('span', { class: marked ? 'cal quiet' : 'cal' }, whole(total.calories), h('small', {}, 'calories')),
+      foods.length > 0 && !marked && dayBar(total.calories, goalOn(date)))));
   }
   return page;
 }
@@ -2756,7 +2804,7 @@ async function settingsScreen() {
     profile ? h('section', {}, h('h2', {}, 'Daily target'), h('p', { class: 'soft' }, 'The same every day, from your profile and your goal.'),
       h('a', { class: 'open', href: '#goal' }, `Your goal: ${small(GOALS.find(([k]) => k === profile.goal)[1])}`),
       h('a', { class: 'open', href: '#profile' }, 'Your profile'), h('a', { class: 'open', href: '#weight' }, `Weight${lately.kg ? `: ${kilos(lately.kg)} on average` : ''}`))
-      : h('section', {}, h('h2', {}, 'Daily targets'), h('p', { class: 'soft' }, 'Have them worked out from a few questions, or enter the grams yourself.'),
+      : h('section', {}, h('h2', {}, 'Daily targets'), h('p', { class: 'soft' }, 'Have them worked out from a few questions, or enter the grams yourself: the least protein and carbs, and the most fat.'),
         h('a', { class: 'btn', style: 'margin-top:.875rem', href: '#profile' }, 'Work out my calories for me'), form),
     h('section', {}, h('h2', {}, 'Colours'), h('p', { class: 'soft' }, 'Tap one to change the whole app. Light or dark follows your phone.'), colours),
     h('section', { id: 'leaveout' }, h('h2', {}, 'Meal ideas and plans'),
@@ -2787,8 +2835,8 @@ const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platfor
 
 async function exportBackup() {
   const profile = await inTurn(settle);
-  const [entries, meals, scanned, targets, leaveOut, days, weights, plans, powder, cheat, supplements, taken] = await Promise.all([db.allEntries(), db.allMeals(), db.allScanned(), db.getSetting('targets'), db.getSetting('leaveOut'), db.allDays(), db.allWeights(), db.allPlans(), db.getSetting('powder'), db.getSetting('cheat'), db.getSetting('supplements'), db.getSetting('taken')]);
-  const data = { app: APP, format: 13, exportedAt: new Date().toISOString(), targets: targets ?? null, leaveOut: leaveOut ?? null, profile: profile ?? null, entries, meals, scanned, days, weights, plans, powder: powder ?? null, cheat: cheat ?? null, supplements: supplements ?? null, taken: taken ?? null };
+  const [entries, meals, scanned, targets, leaveOut, days, weights, plans, powder, cheat, supplements, taken, marks] = await Promise.all([db.allEntries(), db.allMeals(), db.allScanned(), db.getSetting('targets'), db.getSetting('leaveOut'), db.allDays(), db.allWeights(), db.allPlans(), db.getSetting('powder'), db.getSetting('cheat'), db.getSetting('supplements'), db.getSetting('taken'), db.getSetting('marks')]);
+  const data = { app: APP, format: 14, exportedAt: new Date().toISOString(), targets: targets ?? null, leaveOut: leaveOut ?? null, profile: profile ?? null, entries, meals, scanned, days, weights, plans, powder: powder ?? null, cheat: cheat ?? null, supplements: supplements ?? null, taken: taken ?? null, marks: marks ?? null };
   const file = new File([JSON.stringify(data, null, 2)], `calorie-backup-${dayKey()}.json`, { type: 'application/json' });
   let shared = false;
   // iPhone Home Screen apps save files most reliably from the share sheet ("Save to Files").
@@ -2891,7 +2939,7 @@ function cleanProfile(p) {
   const w = p.workouts; // these three are new in format 13; without them the week from before is used
   const workouts = w && typeof w === 'object' && Object.fromEntries(WORKOUTS.filter(({ id, efforts }) => Number.isInteger(w[id]?.times) && between(w[id].times, [1, MOST_TIMES]) && between(w[id].minutes, LIMITS.minutes) && efforts.some(([k]) => k === w[id].effort))
     .map(({ id }) => [id, { times: w[id].times, minutes: w[id].minutes, effort: w[id].effort }]));
-  return { ...who, born: p.born, week: Object.fromEntries(WEEKDAYS.map((_, i) => [i, cleanSessions(p.week?.[i])])), own: cleanOwn(p.own), ...(workouts && { workouts }), since: day(p.since), settled: day(p.settled), ...(isDay(p.flat) && { flat: day(p.flat) }), ...(isDay(p.asked) && { asked: p.asked }), updatedAt: cleanTime(p.updatedAt) };
+  return { ...who, born: p.born, week: Object.fromEntries(WEEKDAYS.map((_, i) => [i, cleanSessions(p.week?.[i])])), own: cleanOwn(p.own), ...(workouts && { workouts }), since: day(p.since), settled: day(p.settled), ...(isDay(p.flat) && { flat: day(p.flat) }), ...(isDay(p.marks) && { marks: day(p.marks) }), ...(isDay(p.asked) && { asked: p.asked }), updatedAt: cleanTime(p.updatedAt) };
 }
 // A day keeps its own results, so they are read back as they were and not worked out again.
 function cleanDay(d) {
@@ -2901,7 +2949,7 @@ function cleanDay(d) {
   const targets = numbers(d?.targets, NUMBERS);
   if (!who || !isDay(d.date) || !between(d.who.age, LIMITS.age) || !calc || !targets || NUMBERS.some((k) => targets[k] < 0)) return null;
   const own = cleanOwn(d.own);
-  return { date: d.date, who: { ...who, age: d.who.age }, sessions: cleanSessions(d.sessions), custom: d.custom === true, own, calc: { ...calc, check: cleanNumber(d.calc.check), floored: d.calc.floored === true }, targets, short: cleanNumber(d.short) ?? 0, updatedAt: cleanTime(d.updatedAt) };
+  return { date: d.date, who: { ...who, age: d.who.age }, sessions: cleanSessions(d.sessions), custom: d.custom === true, own, calc: { ...calc, check: cleanNumber(d.calc.check), floored: d.calc.floored === true }, targets: { ...targets, ...(d.targets.marks === true && { marks: true }) }, short: cleanNumber(d.short) ?? 0, updatedAt: cleanTime(d.updatedAt) };
 }
 const cleanWeight = (w) => (isDay(w?.date) && w.date <= dayKey() && between(w.kg, LIMITS.kg) ? { date: w.date, kg: w.kg, updatedAt: cleanTime(w.updatedAt) } : null);
 function cleanPlan(p) {
@@ -2934,7 +2982,7 @@ async function importBackup(file) {
   if (data?.app !== APP || !Array.isArray(data.entries)) {
     return toast('That isn’t a Calorie Tracker backup. Nothing was changed.');
   }
-  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].includes(data.format)) return toast('That backup is from a newer version. Go online, reopen the app, then try again.');
+  if (![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].includes(data.format)) return toast('That backup is from a newer version. Go online, reopen the app, then try again.');
   const entries = data.entries.map(cleanEntry).filter(Boolean);
   const givenMeals = Array.isArray(data.meals) ? data.meals : []; // backups from version 1 have none
   const meals = givenMeals.map(cleanMeal).filter(Boolean);
@@ -2949,7 +2997,7 @@ async function importBackup(file) {
   const targets = t && typeof t === 'object'
     ? { ...Object.fromEntries(['calories', 'protein', 'carbs', 'fat'].map((k) => [k, cleanNumber(t[k])])), updatedAt: cleanTime(t.updatedAt) }
     : null;
-  const { added, updated } = await db.mergeBackup({ entries, meals, scanned, targets, leaveOut: cleanLeaveOut(data.leaveOut), days, weights, plans, powder: cleanPowder(data.powder), profile: cleanProfile(data.profile), cheat: cleanCheat(data.cheat), supplements: cleanSupplements(data.supplements), taken: cleanTaken(data.taken) }); // leaveOut is new in format 4, cheat in 11, supplements in 12
+  const { added, updated } = await db.mergeBackup({ entries, meals, scanned, targets, leaveOut: cleanLeaveOut(data.leaveOut), days, weights, plans, powder: cleanPowder(data.powder), profile: cleanProfile(data.profile), cheat: cleanCheat(data.cheat), supplements: cleanSupplements(data.supplements), taken: cleanTaken(data.taken), marks: isDay(data.marks) && data.marks <= dayKey() ? data.marks : null }); // leaveOut is new in format 4, cheat in 11, supplements in 12
   const skipped = data.entries.length - entries.length + givenMeals.length - meals.length + givenScanned.length - scanned.length + givenDays.length - days.length + givenWeights.length - weights.length + givenPlans.length - plans.length;
   dirty = false;
   await refresh();

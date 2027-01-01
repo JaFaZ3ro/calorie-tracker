@@ -125,8 +125,8 @@ async function logging(t) {
     await addFood({ name: 'Porridge with banana', calories: 380, protein: 12, carbs: 65, fat: 8 });
     await addFood({ name: 'Chicken wrap', calories: 540, protein: 38, carbs: 52, fat: '18,5' });
     await addFood({ name: 'Apple', calories: 95 });
-    await h1('Today'); await has('985');
-    await has('1,015 of 2,000 eaten'); await has('26.5'); await has('/ 80 g');
+    await h1('Today');
+    await has('1,015 of 2,000 eaten'); await has('26.5'); await has('at least 120 g'); await has('at most 80 g'); await has('70 g to go'); await has('53.5 g left');
     const filled = async (at, what) => { const all = await at.boundingBox(); const fill = await at.locator(what).boundingBox();
       assert(Math.abs(fill.y - all.y) < 1 && Math.abs(fill.height - all.height) < 1, 'the filled part sits outside its bar, so nothing shows'); return Math.round(fill.width / all.width * 100); };
     t.filled = filled; await page.waitForTimeout(400); assert.equal(await filled(page.locator('.head .daybar'), '.eaten'), 51); // 1,015 of 2,000
@@ -175,8 +175,8 @@ async function logging(t) {
     await has('2,300'); await has('calories eaten'); assert.equal(await page.locator('.head .daybar').count(), 0); await shot('7-ended');
     await addFood({ name: 'Pasta', calories: 1650, protein: 60, carbs: 210, fat: 45, date: day(40) });
     await tab('History'); await h1('History'); await has('Yesterday'); await has('2,300'); await has('Each bar fills up at 2,000 calories');
-    const days = page.locator('.days .daybar'); assert.equal(await days.count(), 3); assert.equal(await days.locator('.over').count(), 1); assert(Math.abs(await t.filled(days.nth(1), '.over') - 13) <= 1);
-    assert.equal(await t.filled(days.nth(0), '.eaten'), 46); assert(Math.abs(await t.filled(days.nth(2), '.eaten') - 82.5) <= 1); // 920 and 1,650 of 2,000
+    const days = page.locator('.days .daybar'); assert.equal(await days.count(), 2); /* today has marks, so no bar */ assert.equal(await days.locator('.over').count(), 1); assert(Math.abs(await t.filled(days.nth(0), '.over') - 13) <= 1);
+    assert(Math.abs(await t.filled(days.nth(1), '.eaten') - 82.5) <= 1); // 1,650 of 2,000
     await noSideways(); await t.noCuts('History'); await shot('8-history');
     await page.locator('.days').getByText('Yesterday').click(); await has('Pizza');
     await page.getByText('Add food to this day').click(); await h1('Add Food');
@@ -204,7 +204,7 @@ async function weekAverages(t) {
   });
   await check('Today shows the average in red when over, and opens the chart in History', async () => {
     await load([2500, 2700, 2300, 0, 2900, 2200, 2400, 9000]); await tab('Today'); await page.locator('.weekly').waitFor(); // 15,000 over 6 days; the 8th day back is too old
-    assert.equal((await page.locator('.weekly').innerText()).replace(/\s+/g, ' '), '7-day average 2,500+100'); assert(await high()); await has('1,480'); await has('920 of 2,400 eaten'); assert((await page.locator('.weekly').boundingBox()).height >= 44);
+    assert.equal((await page.locator('.weekly').innerText()).replace(/\s+/g, ' '), '7-day average 2,500+100'); assert(await high()); await has('920 of 2,400 eaten'); assert((await page.locator('.weekly').boundingBox()).height >= 44);
     await shot('140-week-today'); await page.locator('.weekly').click(); await h1('History'); await has('Target 2,400'); assert.equal(await page.locator('.weekbars a').count(), 7); assert.equal(await page.locator('.weekbars .past').count(), 3); assert.equal(await page.locator('.weekbars .none').count(), 1); await has('so it doesn’t count'); await t.noSideways(); await t.noCuts('Week chart'); await shot('141-week-history');
     await page.locator('.weekbars a').last().click(); await h1('Yesterday'); assert.equal(await page.locator('.weekly').count(), 0); await page.locator('.back').click(); await h1('History');
   });
@@ -212,11 +212,51 @@ async function weekAverages(t) {
     await load([2450, 2450, 2450, 2450]); await tab('Today'); await page.locator('.weekly').waitFor(); assert.equal(await tag.innerText(), '+50'); assert.equal(await tag.getAttribute('class'), 'tag');
     await load([2200, 2200, 2200, 2200]); await tab('Today'); await page.locator('.weekly').waitFor(); assert.equal(await tag.innerText(), '−200'); assert.equal(await tag.getAttribute('class'), 'tag'); await shot('142-week-close');
     await load([2000, 2000, 2000, 2000]); await tab('Today'); await page.locator('.weekly').waitFor(); assert.equal(await tag.innerText(), '−400'); assert.equal(await tag.getAttribute('class'), 'tag low'); await shot('142-week-under');
-    await page.setViewportSize({ width: 320, height: 568 }); await t.noSideways(); await t.noCuts('Average small'); const [a, b] = [await page.locator('.big').boundingBox(), await page.locator('.leftside').boundingBox()]; assert(Math.abs(b.y - a.y) < 12); await shot('143-week-small');
+    await page.setViewportSize({ width: 320, height: 568 }); await t.noSideways(); await t.noCuts('Average small'); const [a, b] = [await page.locator('.leftrow.small > div').boundingBox(), await page.locator('.weekly').boundingBox()]; assert(Math.abs(b.y - a.y) < 12); await shot('143-week-small');
     await tab('History'); await t.noSideways(); await t.noCuts('Week chart small'); { const [a, b] = [await page.locator('.big').boundingBox(), await page.locator('.leftside').boundingBox()]; assert(b.y < a.y + a.height); } await shot('144-week-history-small'); await page.setViewportSize({ width: 393, height: 727 });
   });
   await check('with too few days Today stays as it was, and History says why', async () => {
     await load([2000, 2000, 2000]); await tab('Today'); await has('920 of 2,400 eaten'); assert.equal(await page.locator('.weekly').count(), 0); await tab('History'); await has('3 so far, not counting today'); assert.equal(await page.locator('.weekbars').count(), 0);
+  });
+}
+// Protein and carbs to reach, fat to stay under, no more than 200 calories over.
+async function goodDays(t) {
+  const { page, url, h1, tab, has, toast, imp, shot } = t;
+  const seen = async (name) => { await t.noSideways(); await t.noCuts(name); await shot(name); };
+  const goal = { calories: 2820, protein: 180, carbs: 300, fat: 100, updatedAt: 1000 };
+  const load = async (rows, more) => { await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['entries', 'settings'], 'readwrite'); tx.objectStore('entries').clear(); tx.objectStore('settings').clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
+    await tab('Settings'); await imp({ app: 'calorie-tracker', format: 14, targets: goal, marks: day(5), entries: rows.map(([ago, ...n], i) => food(`g${i}`, 'Stew', ...n, null, ago)), ...more }); await toast('Import done'); };
+  const week = [[1, 2800, 185, 310, 90], [2, 3020, 180, 300, 100], [3, 3021, 200, 320, 99], [4, 2500, 170, 300, 80], [5, 2600, 190, 310, null], [6, 2000, 100, 200, 60]];
+  await page.goto(url + '#settings'); await h1('Settings');
+  await check('Today leads with the macros, and counts good days', async () => {
+    await load([[0, 1500, 120, 150, 50], ...week]); await tab('Today'); await has('60 g to go'); await has('150 g to go'); await has('50 g left'); await has('1,500 of 2,820 eaten');
+    assert.match(await page.locator('.weekly').innerText(), /Good days\s*2 of 4/); /* 5 days ago a food had no fat number, 6 is from before */ assert.equal(await page.locator('.head .big').count(), 0); assert.equal(await page.getByText('Good day', { exact: true }).count(), 0); await seen('160-marks');
+    await page.setViewportSize({ width: 320, height: 568 }); await seen('161-marks-small'); await page.setViewportSize({ width: 393, height: 727 });
+  });
+  await check('reaching a number is a tick, fat and a blowout turn red, and 200 over is still fine', async () => {
+    const red = page.locator('.head .tag.high');
+    await load([[0, 3020, 180, 420.5, 100]]); await tab('Today'); assert.equal(await page.locator('.marks').getByText('Reached').count(), 2); assert.equal(await page.locator('.marks small').last().innerText(), '0 g left'); await has('3,020 of 2,820 eaten, 200 over'); assert.equal(await red.count(), 0); await seen('162-reached');
+    await load([[0, 3021, 179.9, 420.5, 117.5]]); await tab('Today'); await has('0.1 g to go'); assert.deepEqual(await red.allInnerTexts(), ['17.5 g over', '201 over']); await seen('163-over'); await page.setViewportSize({ width: 320, height: 568 }); await seen('164-over-small'); await page.setViewportSize({ width: 393, height: 727 });
+  });
+  await check('History says how each day went, and days from before keep their bar', async () => {
+    await load([[0, 1500, 120, 150, 50], ...week]); await tab('History'); const row = (n) => page.locator('.days li').nth(n); const says = async (n) => (await row(n).locator('.verdict').innerText());
+    assert.deepEqual([await says(1), await says(2), await says(3), await says(4), await says(5)], ['Good day', 'Good day', 'Missed: 201 calories over', 'Missed: protein 10 g short', 'Can’t tell: some food has no number for fat']);
+    assert.equal(await page.locator('.verdict').count(), 5); assert.equal(await page.locator('.days .daybar').count(), 1); assert.equal(await row(6).locator('.daybar').count(), 1); await has('Good days: 2 of 4'); await seen('165-history'); await row(3).scrollIntoViewIfNeeded(); await seen('166-history-days');
+    await row(1).locator('a').click(); await h1('Yesterday'); await has('2,800'); await has('calories eaten'); assert.equal(await page.locator('.head .verdict.good').count(), 1); await seen('167-good-day'); await page.locator('.back').click(); await row(4).locator('a').click(); await page.locator('.head').getByText('Missed: protein 10 g short').waitFor(); await seen('168-missed-day');
+    await load([1, 2, 3, 4].map((n) => [n, 3000, 200, 320, 90])); await tab('History'); await has('Good days: 4 of 4'); await has('Your average is 180 calories over your goal'); await seen('169-over-average');
+  });
+  await check('ideas aim for what is still to eat, and say what is left in the same words', async () => {
+    await load([[0, 1500, 120, 150, 50]]); await tab('Today'); await page.getByText('Suggest a meal', { exact: true }).click(); await has(/At least \d+ g protein and \d+ g carbs, at most \d+ g fat/); await seen('170-suggest'); await page.getByText('Show ideas').click(); await h1('Meal Ideas'); await has(/Leaves [\d,]+ calories, with .* (to go|reached) and (room for|fat)/); await seen('171-ideas');
+    const over = await page.evaluate(async () => { const S = await import('./js/suggest.js'); const share = { calories: 700, protein: 40, carbs: 70, fat: 25, focus: 'day', marks: true }; const off = (n) => S.whatIsOff({ calories: 700, protein: 40, carbs: 70, fat: 25, ...n }, share); return [off({ carbs: 110 }), off({ fat: 5 }), off({ carbs: 40 }), off({ fat: 40 }), S.distance({ calories: 700, protein: 60, carbs: 90, fat: 10 }, share)]; });
+    assert.deepEqual(over, [[], [], ['30 g short on carbs'], ['15 g over on fat'], 0]);
+  });
+  await check('a plan for the day is a good day', async () => {
+    const all = await page.evaluate(async (goal) => { const [P, T] = [await import('./js/plan.js'), await import('./js/targets.js')]; const out = []; for (const t of [goal, { calories: 2300, protein: 150, carbs: 255, fat: 75 }]) for (const count of [3, 4, 5, 6]) out.push(T.judge(P.totalOf(await P.planDay({ targets: { ...t, marks: true }, count })), t).good); return out; }, goal); assert.deepEqual(all, Array(8).fill(true));
+  });
+  await check('backups carry the first day with marks, and the earliest wins', async () => {
+    await load([[0, 1500, 120, 150, 50], ...week]); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.marks, day(5));
+    for (const marks of [day(2), 'soon', day(-3), undefined]) { await imp({ ...data, marks }); await toast('0 added'); } await tab('History'); assert.equal(await page.locator('.verdict').count(), 5);
+    await tab('Settings'); await imp({ ...data, marks: day(6) }); await toast('0 added'); await tab('History'); await page.locator('.days').getByText('Missed: protein 80 g short and carbs 100 g short').waitFor(); assert.equal(await page.locator('.verdict').count(), 6);
   });
 }
 async function cheatDays(t) {
@@ -256,12 +296,12 @@ async function cheatDays(t) {
     const week = page.locator('.weekly'); await week.waitFor(); const before = await week.innerText(); assert.match(before, /2,860/); /* (4 x 3,000 + 2,300) / 5, without the 9,000 */ await shot('156-cheat-average');
     await tab('History'); await has('was a cheat day, so it doesn’t count'); await shot('158-cheat-week');
     await pages({}); await week.waitFor(); assert.match(await week.innerText(), /3,883/); // (4 x 3,000 + 2,300 + 9,000) / 6
-    await pages(row(5)); await page.locator('.head .big').waitFor(); assert.equal(await week.count(), 0); // one day left is too few
+    await pages(row(5)); await page.locator('.head .marks').waitFor(); assert.equal(await week.count(), 0); // one day left is too few
     await press(); await box.locator('button').click(); await has('Nothing is counted');
   });
   await check('backups carry cheat days, the newest wins, and nonsense is left out', async () => {
     await setting({ [day(1)]: { on: true, updatedAt: 50 }, [day(2)]: { on: false, updatedAt: 50 } }); await tab('Settings');
-    const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 13); assert.equal(data.cheat[day(1)].on, true);
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 14); assert.equal(data.cheat[day(1)].on, true);
     await imp({ ...data, cheat: { [day(1)]: { on: false, updatedAt: 60 }, [day(2)]: { on: true, updatedAt: 40 }, [day(3)]: { on: true, updatedAt: 1 }, x: { on: true }, [day(4)]: { on: 'yes' } } }); await toast('Import done');
     const now = await setting(); assert.deepEqual(Object.keys(now).sort(), [day(1), day(2), day(3)].sort()); assert.deepEqual([1, 2, 3].map((n) => now[day(n)].on), [false, false, true]);
     await imp({ ...data, format: 10, cheat: undefined }); await toast('Import done'); assert.deepEqual(await setting(), now);
@@ -281,7 +321,7 @@ async function supplements(t) {
   });
   await check('supplements: the list is for every day, and each day has its own ticks', async () => {
     await page.goto(`${url}#day/${day(-1)}`); await h1('Tomorrow'); await says('0 of 3 taken'); await page.goto(`${url}#day/${day(1)}`); await h1('Yesterday'); await says('0 of 3 taken');
-    await tab('Settings'); const data = await saved(); assert.equal(data.format, 13); assert.equal(data.supplements.length, 3); assert.equal(data.taken[day(0)].creatine.on, true);
+    await tab('Settings'); const data = await saved(); assert.equal(data.format, 14); assert.equal(data.supplements.length, 3); assert.equal(data.taken[day(0)].creatine.on, true);
     await imp({ ...data, entries: [], supplements: [{ ...data.supplements[0], updatedAt: Date.now() + 1000 }, { id: 'x' }, null], taken: { [day(0)]: { creatine: { on: false, updatedAt: 1 }, 'vitamin d': { on: 'yes' } }, bad: {} } }); await toast('Import done'); await page.goto(`${url}#day/${day(1)}`); await h1('Yesterday'); await says('0 of 3 taken'); await tick('Creatine').click(); await says('1 of 3 taken'); await tab('Today'); await says('1 of 3 taken');
     await tab('Settings'); await imp({ ...data, format: 11, entries: [], supplements: undefined, taken: undefined }); await toast('Import done'); await tab('Today'); await says('1 of 3 taken');
   });
@@ -325,9 +365,9 @@ async function calorieBar(t) {
   await check('the bar is really painted on the screen, on Today and in History', async () => {
     await setTargets({ calories: 2000, protein: 120, carbs: 200, fat: 80 });
     // The colour in the picture of the bar, a fifth and four fifths of the way along. 920 of 2,000 reaches the first and not the second.
-    const colours = async (at) => page.evaluate(async (src) => { const i = new Image(); i.src = src; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0); return [0.2, 0.8].map((f) => [...x.getImageData(Math.round(i.width * f), Math.round(i.height / 2), 1, 1).data].slice(0, 3).join()); }, `data:image/png;base64,${(await at.screenshot()).toString('base64')}`);
+    const colours = async (at) => page.evaluate(async (src) => { const i = new Image(); i.src = src; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const x = c.getContext('2d'); x.drawImage(i, 0, 0); return [0.2, 0.8, 0.95].map((f) => [...x.getImageData(Math.round(i.width * f), Math.round(i.height / 2), 1, 1).data].slice(0, 3).join()); }, `data:image/png;base64,${(await at.screenshot()).toString('base64')}`);
     await tab('Today'); await bar.waitFor(); await page.waitForTimeout(500); let [on, off] = await colours(bar); assert.equal(on, '255,178,135'); assert.notEqual(off, on); await shot('9-today-bar');
-    await tab('History'); await page.waitForTimeout(500); [on, off] = await colours(page.locator('.days .daybar').first()); assert.equal(on, '23,73,58'); assert.notEqual(off, on);
+    await tab('History'); await page.waitForTimeout(500); [on, , off] = await colours(page.locator('.days .daybar').last()); /* 1,650 of 2,000 */ assert.equal(on, '23,73,58'); assert.notEqual(off, on);
   });
   await check('the part over target has its own colour in every colour choice, light and dark', async () => {
     await setTargets({ calories: 2000, protein: 120, carbs: 200, fat: 80 });
@@ -652,6 +692,9 @@ async function subwayBuilder(t) {
 }
 
 // Starts on the first version that was ever published, logs food there, then lets it update itself to this one.
+// The one thing an update adds to what was saved: the first day with marks, which is today. Everything else must be exactly the same.
+const withoutMarks = (text) => { const note = `{"key":"marks","value":"${day(0)}"}`; assert.equal(text.split(note).length, 2); return text.replace(`${note},`, '').replace(`,${note}`, ''); };
+
 async function upgradeFromVersion1(t) {
   const { page, url, tab, has } = t;
   const V1 = 'e2debeb';
@@ -669,7 +712,7 @@ async function upgradeFromVersion1(t) {
     t.edit = (_file, body) => body;
     await page.evaluate(() => { window.oldPage = true; document.dispatchEvent(new Event('visibilitychange')); });
     await page.waitForFunction(() => !window.oldPage && document.querySelectorAll('.tabs a').length === 5); await has('1,000 of 2,000');
-    const after = await dump(); assert.equal(after.v, 5); assert.equal(after.data, before.data);
+    const after = await dump(); assert.equal(after.v, 5); assert.equal(withoutMarks(after.data), before.data);
     await tab('History'); await has('Yesterday'); await tab('Saved Meals'); await has('Create a meal');
   });
 }
@@ -901,7 +944,7 @@ async function suggestScreens(t) {
   await check('backups carry the choices and marks, and importing never drops a word', async () => {
     await tab('Saved Meals'); await page.locator('.meals').getByText('Rice bowl').click(); await h1('Change Meal'); await press('Home-made'); await seen('71-mark'); await press('Save meal'); await toast('Saved Rice bowl');
     await tab('Settings'); const [file] = await Promise.all([page.waitForEvent('download'), press('Export Backup')]); const saved = JSON.parse(fs.readFileSync(await file.path(), 'utf8'));
-    assert.equal(saved.format, 13); assert.deepEqual(saved.leaveOut.never, ['mushrooms', 'eggs', 'fish']); assert.deepEqual(saved.leaveOut.closed, ['dominos']); assert.equal(saved.meals.find((m) => m.id === 'm1').kind, 'home');
+    assert.equal(saved.format, 14); assert.deepEqual(saved.leaveOut.never, ['mushrooms', 'eggs', 'fish']); assert.deepEqual(saved.leaveOut.closed, ['dominos']); assert.equal(saved.meals.find((m) => m.id === 'm1').kind, 'home');
     const now = async () => { const v = (await stored('settings')).find((s) => s.key === 'leaveOut')?.value; return v && [v.closed, v.never]; };
     const imp = async (d) => { await t.imp({ app: 'calorie-tracker', entries: [], ...d }); await toast('Import done'); await page.evaluate(() => { document.getElementById('toast').hidden = true; document.getElementById('toast').textContent = ''; }); };
     for (const format of [1, 2, 3]) { await imp({ format }); assert.deepEqual(await now(), [['dominos'], ['mushrooms', 'eggs', 'fish']]); } // old backups know nothing about it
@@ -911,7 +954,7 @@ async function suggestScreens(t) {
     await imp({ format: 4, leaveOut: { closed: 'x', never: [null, 7, '  ', { a: 1 }], updatedAt: 'x' } }); assert.deepEqual((await now())[1], ['mushrooms', 'eggs', 'fish', 'olive']);
     await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['settings', 'meals'], 'readwrite'); tx.objectStore('settings').delete('leaveOut'); tx.objectStore('meals').clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
     await imp(saved); assert.deepEqual(await now(), [['dominos'], ['mushrooms', 'eggs', 'fish']]); assert.equal((await stored('meals')).find((m) => m.id === 'm1').kind, 'home'); // onto an empty phone
-    await t.imp({ ...saved, format: 14 }); await toast('newer version');
+    await t.imp({ ...saved, format: 15 }); await toast('newer version');
   });
   await check('works offline', async () => {
     await page.evaluate(() => navigator.serviceWorker.ready); await page.reload(); await page.waitForFunction(() => navigator.serviceWorker.controller);
@@ -937,7 +980,7 @@ async function upgradeFromVersion10(t) {
     t.edit = (_file, body) => body;
     await page.evaluate(() => { window.oldPage = true; document.dispatchEvent(new Event('visibilitychange')); });
     await page.waitForFunction(() => !window.oldPage); await has('920 of 2,000'); await page.getByText('Suggest a meal', { exact: true }).waitFor();
-    assert.equal((await dump()).replace(/^\[\d+/, '['), before.replace(/^\[\d+/, '[')); // only the version of the storage goes up
+    assert.equal(withoutMarks(await dump()).replace(/^\[\d+/, '['), before.replace(/^\[\d+/, '[')); // only the version of the storage goes up
   });
 }
 
@@ -956,7 +999,7 @@ async function upgradeFromVersion5(t) {
     t.edit = (_file, body) => body;
     await page.evaluate(() => { window.oldPage = true; document.dispatchEvent(new Event('visibilitychange')); });
     await page.waitForFunction(() => !window.oldPage); await has('1,000 of 2,000'); await tab('Add Food'); await has('Scan a barcode');
-    const after = await dump(); assert.equal(after.v, 5); assert.equal(after.data, before.data);
+    const after = await dump(); assert.equal(after.v, 5); assert.equal(withoutMarks(after.data), before.data);
     await tab('Saved Meals'); await has('Usual lunch');
   });
 }
@@ -1365,7 +1408,7 @@ async function scanning(t) {
   await check('scanned foods are in backups, and Open Food Facts is credited', async () => {
     await tab('Settings'); assert.equal(await page.getByRole('link', { name: 'Open Food Facts' }).getAttribute('href'), 'https://world.openfoodfacts.org'); await has('Open Database License');
     const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8'));
-    assert.equal(data.format, 13); assert.equal(data.scanned.length, 5); assert.equal(data.entries.length, 7);
+    assert.equal(data.format, 14); assert.equal(data.scanned.length, 5); assert.equal(data.entries.length, 7);
     await page.evaluate(() => new Promise((r) => { const q = indexedDB.open('calorie-tracker'); q.onsuccess = () => { const tx = q.result.transaction('scanned', 'readwrite'); tx.objectStore('scanned').clear(); tx.oncomplete = () => { q.result.close(); r(); }; }; }));
     await t.imp({ ...data, scanned: [...data.scanned, { id: 'x', name: 'Bad' }] }); await toast('5 added, 0 updated, 1 unreadable'); await byNumber('0055000198592'); await h1('Corner store soup');
   });
@@ -1402,6 +1445,16 @@ async function targetSums() {
       assert(Math.abs(one.calories - week.reduce((sum, d) => sum + T.calculate(who, d).calories, 0) / 7) <= 10); assert(one.calories >= one.resting);
     }
     assert(T.calculateWeek({ ...PERSON, male: false, age: 30, cm: 165, kg: 60, goal: 'fast' }, T.weekOf({})).floored);
+  });
+  await check('marks: fat is 30% of the calories, and a good day has hard lines', async () => {
+    const marks = (who, own, kg = 80) => Object.values(T.finish(T.calculateWeek({ ...PERSON, kg, ...who }, T.weekOf({ gym: { times: 4, minutes: 60, effort: 'medium' } }), true), own).targets).join(' ');
+    assert.equal(marks({}), '2490 150 280 85 true'); assert.equal(marks({ goal: 'fast' }), '2300 150 255 75 true'); assert.equal(marks({}, { calories: 1800 }), '1800 150 165 60 true'); assert.equal(marks({}, { protein: 180, carbs: 300, fat: 100 }), '2820 180 300 100 true');
+    const day = { calories: 2820, protein: 180, carbs: 300, fat: 100 }; const how = (more, unknown) => { const { good, misses, unsure } = T.judge({ ...day, ...more }, day, unknown); return [good, ...misses.map((m) => `${m.k} ${m.by}`), ...unsure.map((u) => `? ${u.k}`)].join(', '); };
+    assert.deepEqual([how({}), how({ protein: 250, carbs: 340, fat: 60 }), how({ calories: 3020 }), how({ calories: 3021 })], ['true', 'true', 'true', 'false, calories 201']);
+    assert.deepEqual([how({ protein: 179 }), how({ protein: 179.9 }), how({ protein: 179.96 }), how({ carbs: 299 }), how({ fat: 100.1 }), how({ fat: 99 })], ['false, protein 1', 'false, protein 0.1', 'true', 'false, carbs 1', 'false, fat 0.1', 'true']);
+    assert.equal(how({ calories: 3855, protein: 250, carbs: 500, fat: 95 }), 'false, calories 1035'); assert.equal(how({ protein: 100, fat: 120 }), 'false, protein 80, fat 20');
+    assert.equal(how({}, ['protein', 'carbs']), 'true'); assert.equal(how({}, ['fat']), ', ? fat'); assert.equal(how({ protein: 100 }, ['protein']), ', ? protein'); assert.equal(how({ protein: 100, carbs: 10 }, ['protein']), 'false, carbs 290, ? protein'); // a number nobody knows is never guessed
+    assert(!T.canMark({ calories: 2000, protein: null, carbs: null, fat: null })); assert(!T.canMark(null)); assert(T.canMark(day));
   });
   await check('never goes below resting burn on its own', async () => {
     const low = T.calculate({ ...PERSON, male: false, age: 30, cm: 165, kg: 60, goal: 'fast' }, []); assert(low.floored); assert.equal(low.calories, 1480); assert.equal(T.finish(low, { calories: 1300 }).targets.calories, 1300);
@@ -1447,10 +1500,10 @@ async function targetScreens(t) {
   });
   await check('picking a goal sets the same target for every day', async () => {
     await top('2,950'); await has('You use about 2,950 calories a day'); for (const x of ['2,490', '2,300', '3,200', 'Lose about 0.4 kg a week', 'Stay about the same weight', 'Gain about 0.2 kg a week']) await page.locator('.goals').getByText(x).waitFor();
-    await page.locator('.goals').getByText('Lean slowly').click(); await toast('Goal saved for every day'); await top('2,490'); await macros('150 g', '325 g', '65 g'); assert.equal(await page.locator('.goals [aria-pressed=true]').innerText().then((x) => /Lean slowly/.test(x)), true); await seen('82-goal');
+    await page.locator('.goals').getByText('Lean slowly').click(); await toast('Goal saved for every day'); await top('2,490'); await macros('150 g', '280 g', '85 g', 'at least', 'at most'); await has('no more than 200 calories over'); assert.equal(await page.locator('.goals [aria-pressed=true]').innerText().then((x) => /Lean slowly/.test(x)), true); await seen('82-goal');
     await page.setViewportSize({ width: 320, height: 568 }); await seen('82-goal-small'); await page.setViewportSize({ width: 393, height: 727 });
     await page.getByText('How this was calculated').click(); for (const x of ['Resting burn', '1,908', '2,766', '+183', '2,949', '−464', '4 a week, 60 minutes, medium', 'Don’t add calories from a watch']) await page.locator('.sums, .sums + p').getByText(x).first().waitFor(); assert.equal(await page.getByText('Cross-check').count(), 0); await seen('85-how');
-    await page.getByText('Go to Today').click(); await h1('Today'); await top('920 of 2,490 eaten'); await top('1,570'); await macros('/ 150 g', '/ 325 g', '/ 65 g'); await seen('83-today');
+    await page.getByText('Go to Today').click(); await h1('Today'); await top('920 of 2,490 eaten'); await macros('at least 150 g', '100 g to go', 'at least 280 g', '163 g to go', 'at most 85 g', '58.5 g left'); await seen('83-today');
     assert.equal(await page.locator('main:not(.beside) .daytype').count(), 0); assert(!/Rest day|Strength|session|training/i.test(await page.locator('main:not(.beside)').innerText()));
     for (const n of [1, 2, 3, 4, 5, 6, 7]) { await page.goto(url + `#day/${day(-n)}`); await page.locator(`main:not(.beside) .head[data-day="${day(-n)}"]`).waitFor(); await top('2,490'); }
     await tab('Today'); await page.evaluate(() => { window.realHours = Date.prototype.getHours; Date.prototype.getHours = () => 22; }); await page.getByText('Suggest a meal', { exact: true }).click(); await has('You have 1,570 left today'); await has('About 1,000 calories'); await page.evaluate(() => { Date.prototype.getHours = window.realHours; }); await page.locator('.back').click(); await h1('Today');
@@ -1461,26 +1514,27 @@ async function targetScreens(t) {
   });
   await check('own numbers: for every day, marked, carbs never below zero, and reset', async () => {
     const own = async (k, v) => page.locator(`form [name=${k}]`).fill(v); const goal = async () => { await tab('Settings'); await page.getByText('Your goal: lean slowly').click(); await h1('Your Goal'); }; const mine = async () => (await store('settings')).find((s) => s.key === 'profile').value.own;
-    await goal(); await page.getByText('Set your own numbers').click(); await own('calories', '1000'); await has('carbs are 0'); await press('Save my numbers'); await has('Not saved: carbs would go below zero'); assert.deepEqual(await mine(), {}); await noCuts('negative carbs');
-    await own('calories', '1800'); await has('below your resting burn'); await press('Save my numbers'); await toast('Your numbers are saved'); await top('Set by you: calories'); await macros('155 g'); await has('You set this below your resting burn'); await seen('86-own');
-    await own('carbs', '300'); await has('The calories you typed aren’t used'); await press('Save my numbers'); await top('2,385'); await top('Set by you: carbs'); assert.equal(await page.locator('form [name=calories]').inputValue(), '');
-    await tab('Today'); await top('920 of 2,385 eaten'); await page.goto(url + `#day/${day(-1)}`); await h1('Tomorrow'); await top('2,385');
+    await goal(); await page.getByText('Set your own numbers').click(); await own('calories', '800'); await has('carbs are 0'); await press('Save my numbers'); await has('Not saved: carbs would go below zero'); assert.deepEqual(await mine(), {}); await noCuts('negative carbs');
+    await own('calories', '1800'); await has('below your resting burn'); await press('Save my numbers'); await toast('Your numbers are saved'); await top('Set by you: calories'); await macros('165 g', '60 g'); await has('You set this below your resting burn'); await seen('86-own');
+    await own('carbs', '300'); await has('The calories you typed aren’t used'); await has('75 more than your goal’s 2,490'); await press('Save my numbers'); await top('2,565'); await has('Your own grams add up to 2,565 calories'); await top('Set by you: carbs'); assert.equal(await page.locator('form [name=calories]').inputValue(), '');
+    await tab('Today'); await top('920 of 2,565 eaten'); await page.goto(url + `#day/${day(-1)}`); await h1('Tomorrow'); await top('2,565');
     await goal(); await press('Reset to calculated'); await toast('Reset'); await top('2,490'); assert.equal(await page.getByText('Set by you').count(), 0);
-    await own('calories', '1300'); await press('Save my numbers'); await toast('saved'); await own('protein', '200'); await press('Save my numbers'); await has('carbs would go below zero'); // two numbers that don't fit together
+    await own('calories', '1300'); await press('Save my numbers'); await toast('saved'); await own('protein', '250'); await press('Save my numbers'); await has('carbs would go below zero'); // two numbers that don't fit together
     await page.locator('.goals').getByText('Maintain').click(); await toast('own numbers were cleared'); await top('2,950'); assert.deepEqual(await mine(), {}); await page.locator('.goals').getByText('Lean slowly').click(); await top('2,490');
   });
   await check('an update keeps the past as it was, and starts on the average of the old week', async () => {
     const weekday = (n) => new Date(`${day(n)}T12:00`).getDay(); // only the weekday of yesterday had a session, so the days differ
-    await page.evaluate(([from, on, session]) => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const s = r.result.transaction('settings', 'readwrite').objectStore('settings'); s.get('profile').onsuccess = (e) => { const { flat, workouts, own, ...old } = e.target.result.value; s.put({ key: 'profile', value: { ...old, bodyfat: 20, week: { [on]: [session] }, presets: {}, settled: from } }).onsuccess = () => { r.result.close(); ok(); }; }; }; }), [day(3), weekday(1), STRENGTH]);
-    await page.goto(url + '#today'); await page.reload(); await h1('Today'); await top('of 2,280 eaten'); await has('now the same every day'); await seen('84-updated'); const before = (await store('days')).filter((d) => d.date < day(0)); assert.deepEqual(before.map((d) => d.targets.calories), [2220, 2220, 2630]); assert(before.every((d) => d.who.kg === 80 && d.calc.check)); assert.equal(before[2].sessions[0].name, 'Strength');
+    await page.evaluate(([from, on, session]) => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const s = r.result.transaction('settings', 'readwrite').objectStore('settings'); s.get('profile').onsuccess = (e) => { const { flat, marks, workouts, own, ...old } = e.target.result.value; s.put({ key: 'profile', value: { ...old, bodyfat: 20, week: { [on]: [session] }, presets: {}, settled: from } }).onsuccess = () => { r.result.close(); ok(); }; }; }; }), [day(3), weekday(1), STRENGTH]);
+    await page.goto(url + '#today'); await page.reload(); await h1('Today'); await top('of 2,280 eaten'); await has('now the same every day'); await seen('84-updated'); const before = (await store('days')).filter((d) => d.date < day(0)); assert.deepEqual(before.map((d) => d.targets.calories), [2220, 2220, 2630]); assert(before.every((d) => !d.targets.marks && d.targets.fat === 65)); assert(before.every((d) => d.who.kg === 80 && d.calc.check)); assert.equal(before[2].sessions[0].name, 'Strength');
     await page.getByText('Answer them').click(); await h1('Your Profile'); await page.locator('[name=kg]').fill('100'); await press('Work out my calories'); await has('Add your workouts with +'); for (let i = 0; i < 4; i++) await press('More gym, hypertrophy'); await page.locator('[name=gym-minutes]').fill('60'); await press('Work out my calories'); await toast('Past days stay'); await h1('Your Goal');
     await tab('Today'); await top('of 2,910 eaten'); assert.equal(await page.getByText('now the same every day').count(), 0); assert.deepEqual((await store('days')).filter((d) => d.date < day(0)), before);
-    await tab('History'); await has('Each bar fills up at that day’s target'); const bar = (n) => page.locator('.days .daybar').nth(n).evaluate((el) => [...el.children].map((i) => Math.round(parseFloat(i.style.width)))); assert.deepEqual(await bar(1), [87]); assert(Math.abs((await bar(2))[0] - 82.5) <= 1); /* 2,300 of 2,630, and 1,650 of 2,000 from before the profile */
+    await tab('History'); await has('Each bar fills up at that day’s target'); const bar = (n) => page.locator('.days .daybar').nth(n).evaluate((el) => [...el.children].map((i) => Math.round(parseFloat(i.style.width)))); assert.equal(await page.locator('.verdict').count(), 0); assert.deepEqual(await bar(0), [87]); assert(Math.abs((await bar(1))[0] - 82.5) <= 1); /* 2,300 of 2,630, and 1,650 of 2,000 from before the profile */
     await tab('Settings'); await page.getByRole('link', { name: 'Your profile' }).click(); await page.locator('[name=kg]').fill('80'); await press('Work out my calories'); await toast('Profile saved');
   });
-  await check('a day that ends is saved with the average', async () => {
-    await page.evaluate((d) => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['settings', 'days'], 'readwrite'); const s = tx.objectStore('settings'); s.get('profile').onsuccess = (e) => s.put({ key: 'profile', value: { ...e.target.result.value, settled: d, flat: d } }); tx.objectStore('days').delete(d); tx.oncomplete = () => { r.result.close(); ok(); }; }; }), day(2));
-    const old = (await store('days')).find((d) => d.date === day(1)); await page.reload(); await tab('Today'); await top('of 2,490'); const now = await store('days'); for (const n of [1, 2]) assert.equal(now.find((d) => d.date === day(n)).targets.calories, 2490);
+  await check('a day that ends is saved with the average and its marks, and History says how it went', async () => {
+    await page.evaluate((d) => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['settings', 'days'], 'readwrite'); const s = tx.objectStore('settings'); s.get('profile').onsuccess = (e) => s.put({ key: 'profile', value: { ...e.target.result.value, settled: d, flat: d, marks: d } }); tx.objectStore('days').delete(d); tx.oncomplete = () => { r.result.close(); ok(); }; }; }), day(2));
+    const old = (await store('days')).find((d) => d.date === day(1)); await page.reload(); await tab('Today'); await top('of 2,490'); const now = await store('days'); for (const n of [1, 2]) assert.deepEqual(now.find((d) => d.date === day(n)).targets, { calories: 2490, protein: 150, carbs: 280, fat: 85, marks: true });
+    await page.locator('.weekly').waitFor(); assert.match(await page.locator('.weekly').innerText(), /Good days\s*0 of 1/); await tab('History'); await page.locator('.days').getByText('Missed: carbs 30 g short and fat 10 g over').waitFor(); await seen('91-missed');
     await page.evaluate((d) => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction('days', 'readwrite'); tx.objectStore('days').put(d); tx.oncomplete = () => { r.result.close(); ok(); }; }; }), old);
   });
   await check('logs weight, shows the average, and only changes targets when accepted', async () => {
@@ -1497,7 +1551,7 @@ async function targetScreens(t) {
     await page.getByText('Weight this morning').click(); await has('above the weight in your profile'); await page.getByRole('button', { name: /^Use 80/ }).click(); await toast('worked out again'); await tab('Today'); await top('of 2,290');
   });
   await check('backups carry the profile, days and weights, and bad ones are left out', async () => {
-    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 13); assert.equal(data.weights.length, 31); assert.equal(data.profile.offset, -200);
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 14); assert.equal(data.weights.length, 31); assert.equal(data.profile.offset, -200);
     const before = [await store('days'), await store('weights')];
     await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['days', 'weights', 'settings'], 'readwrite'); for (const s of ['days', 'weights', 'settings']) tx.objectStore(s).clear(); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
     await page.reload(); await tab('Settings'); await imp({ ...data, days: [...data.days, { ...data.days[0], date: day(35), targets: { ...data.days[0].targets, carbs: -5 } }], weights: [...data.weights, { date: day(36), kg: 9 }] }); await toast('31 added, 0 updated, 2 unreadable');
@@ -1608,7 +1662,7 @@ async function planScreens(t) {
     await page.locator('[name=protein]').fill(''); await press('Save'); await has('Enter the number on the label'); await page.locator('[name=protein]').fill('25'); await press('Save'); await toast('Protein powder saved'); await page.locator('.filter').click(); await page.waitForTimeout(100); const p = (await store('settings')).find((s) => s.key === 'powder').value; assert.equal(p.protein, 25); assert.equal(p.use, false);
   });
   await check('plans and powder are in backups, and bad plans are left out', async () => {
-    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 13); assert.equal(data.plans.length, 1); assert.equal(data.powder.protein, 25); const before = await store('plans');
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 14); assert.equal(data.plans.length, 1); assert.equal(data.powder.protein, 25); const before = await store('plans');
     await page.evaluate(() => new Promise((ok) => { const r = indexedDB.open('calorie-tracker'); r.onsuccess = () => { const tx = r.result.transaction(['plans', 'settings'], 'readwrite'); tx.objectStore('plans').clear(); tx.objectStore('settings').delete('powder'); tx.oncomplete = () => { r.result.close(); ok(); }; }; }));
     await imp({ ...data, plans: [...data.plans, { date: day(-3), meals: [{ key: 'x' }] }] }); await toast('1 unreadable'); assert.deepEqual(await store('plans'), before); assert.equal((await store('settings')).find((s) => s.key === 'powder').value.use, false);
   });
@@ -1659,7 +1713,7 @@ async function sections(t) {
     await tab('History'); await page.getByText('Yesterday', { exact: true }).click(); await h1('Yesterday'); assert.deepEqual((await names())['Meal 1'], ['Yesterday’s soup']); await page.getByRole('link', { name: 'Add food to Meal 2' }).click(); await h1('Add Food'); await t.byHand(); await page.locator('main [name=name]').fill('Toast'); await page.locator('main [name=calories]').fill('90'); await page.locator('main [type=submit]').click(); await h1('Yesterday'); await page.locator('[data-section="2"]').getByText('Toast').waitFor();
   });
   await check('sections are in backups, and wrong ones are left out', async () => {
-    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 13); assert.equal(data.entries.find((e) => e.name === 'Nuts').section, 4);
+    await tab('Settings'); const [dl] = await Promise.all([page.waitForEvent('download'), page.getByText('Export Backup').click()]); const data = JSON.parse(fs.readFileSync(await dl.path(), 'utf8')); assert.equal(data.format, 14); assert.equal(data.entries.find((e) => e.name === 'Nuts').section, 4);
     await t.imp({ ...data, entries: [{ ...data.entries.find((e) => e.name === 'Nuts'), id: 'n1' }, { ...data.entries.find((e) => e.name === 'Nuts'), id: 'n2', section: 13 }] }); await toast('2 added'); const list = await stored(); assert.equal(list.find((e) => e.id === 'n1').section, 4); assert(!('section' in list.find((e) => e.id === 'n2')));
   });
   await check('each meal adds up its calories and macros', async () => {
@@ -1740,7 +1794,7 @@ async function otherDays(t) {
     await bin.tap(); await toast('Deleted Oats'); await row.waitFor({ state: 'detached' }); await page.getByRole('button', { name: 'Undo' }).click(); await row.waitFor(); await h1('Today'); await gone();
   });
   await check('the top of every day starts at the same height, with or without a back arrow', async () => {
-    const tall = () => page.locator('main:not(.beside) .head .big').evaluate((el) => el.getBoundingClientRect().top + scrollY); await settled(); const today = await tall(); await before(); await h1('Yesterday'); assert.equal(await tall(), today); await tab('Today'); await h1('Today');
+    const tall = () => page.locator('main:not(.beside) .head .left').evaluate((el) => el.getBoundingClientRect().top + scrollY); await settled(); const today = await tall(); await before(); await h1('Yesterday'); assert.equal(await tall(), today); await tab('Today'); await h1('Today');
   });
   await check('two weeks ahead is as far as it goes', async () => {
     await page.goto(url + '#day/2026-10-28'); await h1('Wednesday'); await next(); await toast('two weeks ahead'); assert.equal(await hash(), '#day/2026-10-28'); await tab('Today');
@@ -1846,7 +1900,7 @@ async function iphone({ page, url, has }) {
   await Promise.all([
     files().catch(() => {}),
     part(browser, logging), part(browser, backups), part(browser, offlineAndUpdates), part(browser, install),
-    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, upgradeFromVersion5), part(browser, upgradeFromVersion10), part(browser, suggestLogic), part(browser, targetSums), part(browser, targetScreens), part(browser, planLogic), part(browser, planScreens), part(browser, sections), part(browser, otherDays), part(browser, amounts), part(browser, suggestScreens), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, templates), part(browser, calorieBar), part(browser, cheatDays), part(browser, supplements), part(browser, weekAverages), part(browser, menus), part(browser, look), part(browser, labelNumbers), part(withCamera, scanning),
+    part(browser, foodList), part(browser, savedMeals), part(browser, subwayBuilder), part(browser, upgradeFromVersion1), part(browser, upgradeFromVersion5), part(browser, upgradeFromVersion10), part(browser, suggestLogic), part(browser, targetSums), part(browser, goodDays), part(browser, targetScreens), part(browser, planLogic), part(browser, planScreens), part(browser, sections), part(browser, otherDays), part(browser, amounts), part(browser, suggestScreens), part(browser, backAndMeals), part(browser, otherRestaurants), part(browser, templates), part(browser, calorieBar), part(browser, cheatDays), part(browser, supplements), part(browser, weekAverages), part(browser, menus), part(browser, look), part(browser, labelNumbers), part(withCamera, scanning),
     part(browser, iphone, 'iPhone 13'),
   ]);
   await browser.close(); await withCamera.close(); fs.rmSync(films, { recursive: true });

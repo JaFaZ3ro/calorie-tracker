@@ -16,7 +16,8 @@ export const WORKOUTS = [
 ];
 export const GOALS = [['slow', 'Lean slowly'], ['fast', 'Lean faster'], ['same', 'Maintain'], ['gain', 'Gain']];
 export const STEPS = [['low', 'Mostly sitting', 1.39], ['mid', 'On my feet some of the day', 1.45], ['high', 'On my feet most of the day', 1.52], ['unknown', 'Not sure', 1.45]];
-export const PER_KG = { protein: 1.87, fat: 0.8 };
+export const PER_KG = { protein: 1.87, fat: 0.8 }; // fat by weight is only for days from up to version 35
+export const FAT_PART = 0.3; // since then: the most fat is this part of the calories
 // What makes sense to type: [least, most]
 export const LIMITS = { age: [18, 100], cm: [120, 230], kg: [35, 300], bodyfat: [3, 60], proteinPerKg: [0.5, 4], fatPerKg: [0.3, 3], met: [1, 20], minutes: [1, 600] };
 
@@ -58,6 +59,7 @@ const work = (who, burn, change) => {
     protein: to(who.proteinPerKg * who.kg, 5), fat: to(who.fatPerKg * who.kg, 5),
   };
 };
+const mostFat = (calories) => to(calories * FAT_PART / 9, 5);
 const burnOf = (who, sessions) => sessions.reduce((sum, s) => sum + sessionBurn(s, who.kg), 0);
 // One day by itself, which is how it went up to version 34. Only used for days from then.
 export function calculate(who, sessions) {
@@ -65,10 +67,12 @@ export function calculate(who, sessions) {
   return work(who, burn, goalChange(who.goal, burn));
 }
 // The same target for every day: the average of a week. week: 7 lists of sessions.
-export function calculateWeek(who, week) {
+// marks: protein and carbs are the least, fat is the most (from version 36).
+export function calculateWeek(who, week, marks = false) {
   const burns = week.map((sessions) => burnOf(who, sessions));
   const average = (list) => list.reduce((a, b) => a + b, 0) / 7;
-  return work(who, average(burns), average(burns.map((burn) => goalChange(who.goal, burn))));
+  const out = work(who, average(burns), average(burns.map((burn) => goalChange(who.goal, burn))));
+  return marks ? { ...out, fat: mostFat(out.calories), marks } : out;
 }
 const metOf = (id, effort) => WORKOUTS.find((k) => k.id === id).efforts.find(([k]) => k === effort)[2];
 // The answers about workouts, { run: { times, minutes, effort } }, as such a week. The hardest go first, each on the day with the least so far, so rest days stay only if there are fewer than 7.
@@ -89,12 +93,31 @@ export const averageBurn = (id, { times, minutes, effort }, kg) => times * sessi
 // if carbs are set too, calories come from the grams instead. short: calories by which protein and fat don't fit.
 export function finish(base, own = {}) {
   const protein = own.protein ?? base.protein;
-  const fat = own.fat ?? base.fat;
-  if (own.carbs != null) return { targets: { calories: Math.round(protein * 4 + own.carbs * 4 + fat * 9), protein, carbs: own.carbs, fat }, short: 0 };
   const calories = own.calories ?? base.calories;
+  const fat = own.fat ?? (base.marks && own.carbs == null ? mostFat(calories) : base.fat);
+  const marks = base.marks && protein > 0 && fat > 0 && { marks: true };
+  if (own.carbs != null) return { targets: { calories: Math.round(protein * 4 + own.carbs * 4 + fat * 9), protein, carbs: own.carbs, fat, ...marks }, short: 0 };
   const room = calories - protein * 4 - fat * 9;
   const carbs = to(room / 4, 5);
-  return { targets: { calories, protein, carbs: Math.max(0, carbs), fat }, short: carbs < 0 ? Math.round(-room) : 0 };
+  return { targets: { calories, protein, carbs: Math.max(0, carbs), fat, ...marks }, short: carbs < 0 ? Math.round(-room) : 0 };
+}
+
+/* ---------- A good day ---------- */
+
+export const SPARE = 200; // calories over the goal that are still fine; one more is a blowout
+// Whether targets the owner typed can be marks too
+export const canMark = (t) => t?.calories > 0 && t.protein > 0 && t.fat > 0 && t.carbs != null;
+// Hard lines: protein and carbs reached, fat not passed, and not too many calories. unknown: grams that some food has no number for.
+// good is null if that makes it impossible to tell. Checked at a tenth of a gram, which is what the app shows.
+export function judge(total, targets, unknown = []) {
+  const gap = (k) => Math.round((total[k] - targets[k]) * 10) / 10;
+  const [misses, unsure] = [[], []];
+  for (const k of ['protein', 'carbs']) if (gap(k) < 0) (unknown.includes(k) ? unsure : misses).push({ k, by: -gap(k) });
+  if (gap('fat') > 0) misses.push({ k: 'fat', by: gap('fat') });
+  else if (unknown.includes('fat')) unsure.push({ k: 'fat' });
+  const over = Math.round(total.calories) - Math.round(targets.calories);
+  if (over > SPARE) misses.push({ k: 'calories', by: over });
+  return { good: misses.length ? false : unsure.length ? null : true, misses, unsure };
 }
 
 /* ---------- The last 7 days ---------- */

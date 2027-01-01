@@ -135,6 +135,25 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round
 .macros span { white-space: nowrap; }
 .bar { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; margin-top: .375rem; }
 .bar i { display: block; height: 100%; background: var(--link); border-radius: inherit; }
+/* With protein and carbs to reach and fat to stay under, those three lead and the calories are small */
+.marks { gap: .75rem; margin-top: 0; }
+.marks b { font-size: clamp(1.375rem, 7vw, 1.75rem); line-height: 1.2; font-weight: 750; letter-spacing: -.015em; }
+.marks > div > span { color: var(--on-top-soft); white-space: normal; }
+.marks .bar { height: .5rem; border-radius: .25rem; }
+.marks .bar.toomuch i { background: var(--high-tint); }
+.marks small { display: flex; align-items: center; gap: .25rem; }
+.marks small svg { width: 1rem; height: 1rem; stroke-width: 2.75; color: var(--pop); }
+.marks .tag { font-size: .875rem; }
+@media (max-width: 22.5rem) { .marks { gap: .5rem; } .marks > div > span { font-size: .8125rem; } }
+.leftrow.small { margin-top: 1rem; align-items: center; }
+.leftrow.small p { font-size: .9375rem; }
+.leftrow.small .tag { margin-left: .375rem; }
+.head .leftrow.small + .daybar { height: .25rem; margin-top: .375rem; }
+/* How a day that has ended went */
+.verdict { font-size: .9375rem; font-weight: 600; overflow-wrap: anywhere; }
+.verdict.good { display: inline-block; padding: .0625rem .4375rem; border-radius: .375rem; color: var(--good); background: var(--good-tint); }
+.left .verdict { display: inline-block; margin-top: .375rem; }
+.cal.quiet { font-size: .9375rem; font-weight: 500; }
 /* The 7-day average beside what is left, and its chart in History */
 .leftside { display: flex; flex-direction: column; align-items: flex-end; justify-content: space-between; gap: .25rem; text-align: right; }
 .weekly { display: grid; min-height: 2.75rem; align-content: center; justify-items: end; color: inherit; text-decoration: none; line-height: 1.3; }
