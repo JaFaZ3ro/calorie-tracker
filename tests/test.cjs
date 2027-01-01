@@ -693,7 +693,7 @@ async function subwayBuilder(t) {
 
 // Starts on the first version that was ever published, logs food there, then lets it update itself to this one.
 // The one thing an update adds to what was saved: the first day with marks, which is today. Everything else must be exactly the same.
-const withoutMarks = (text) => { const note = new RegExp(`,?\\{"key":"marks","value":"${day(0)}"\\}`, 'g'); assert.equal(text.match(note)?.length, 1); return text.replace(note, ''); };
+const withoutMarks = (text) => { const note = `{"key":"marks","value":"${day(0)}"}`; assert.equal(text.split(note).length, 2); return text.replace(`${note},`, '').replace(`,${note}`, ''); };
 
 async function upgradeFromVersion1(t) {
   const { page, url, tab, has } = t;
