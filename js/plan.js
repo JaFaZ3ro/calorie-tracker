@@ -23,7 +23,7 @@ export const shapeOf = (count) => SHAPES[count];
 export function shareOf(targets, count, at) {
   const weights = SHAPES[count].map((s) => (s === 'small' ? SMALL : 1));
   const part = weights[at] / weights.reduce((a, b) => a + b, 0);
-  return Object.fromEntries(KEYS.map((k) => [k, targets[k] == null ? null : targets[k] * part]));
+  return { ...Object.fromEntries(KEYS.map((k) => [k, targets[k] == null ? null : targets[k] * part])), ...(targets.marks && { marks: true }) };
 }
 
 // Every size a home-made meal can be, with and without a scoop. A scoop only goes to a meal that is light on protein.
@@ -71,6 +71,9 @@ function made(choice, size, powder) {
 // A scoop is only worth having if the day would be short of protein without it.
 const spare = (n, scoops, targets, powder) => (scoops && targets.protein && n.protein - powder.protein >= targets.protein ? 0.5 * scoops : 0);
 
+// What keeps a plan from being a good day: the lines are hard, so just missing one counts too.
+const missedMarks = (n, t) => (t.marks ? 0.4 * ((n.protein < t.protein) + (n.carbs < t.carbs) + (n.fat > t.fat)) : 0);
+
 // The best plan for a list of places. fixed: meals that must stay as they are; same: meals that stay, but may change size.
 function solve({ places, pool, targets, powder, liking, tries, random }) {
   const count = places.length;
@@ -102,7 +105,7 @@ function solve({ places, pool, targets, powder, liking, tries, random }) {
           if (taken.has(o.c.key) || (keep.has(o.c.key) && options[at].length > 1 && !places[at].same && !places[at].fixed)) continue;
           if (scoops + o.size.scoops > MOST_SCOOPS) continue;
           for (const k of KEYS) n[k] = sum[k] + o.size.n[k];
-          const total = 5 * distance(n, targets) + others + o.cost + 0.4 * Math.max(0, slow + (o.c.slow ? 1 : 0) - 2) + spare(n, scoops + o.size.scoops, targets, powder);
+          const total = 5 * distance(n, targets) + others + o.cost + 0.4 * Math.max(0, slow + (o.c.slow ? 1 : 0) - 2) + spare(n, scoops + o.size.scoops, targets, powder) + missedMarks(n, targets);
           if (total < cost - 1e-9) { cost = total; day[at] = o; better = true; }
         }
       }

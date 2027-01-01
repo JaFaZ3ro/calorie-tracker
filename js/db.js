@@ -90,7 +90,7 @@ export const getSetting = async (key) => (await run('settings', 'readonly', (tx)
 export const putSetting = (key, value) => run('settings', 'readwrite', (tx) => { tx.objectStore('settings').put({ key, value }); });
 
 // Adds a backup to what is already here. Nothing is removed; if both have the same item, the newest one wins.
-export async function mergeBackup({ entries, meals, scanned, targets, leaveOut, days, weights, profile, plans, powder, cheat, supplements, taken }) {
+export async function mergeBackup({ entries, meals, scanned, targets, leaveOut, days, weights, profile, plans, powder, cheat, supplements, taken, marks }) {
   const count = { added: 0, updated: 0 };
   await run(['entries', 'meals', 'scanned', 'days', 'weights', 'plans', 'settings'], 'readwrite', (tx) => {
     for (const [name, items] of [['entries', entries], ['meals', meals], ['scanned', scanned], ['days', days], ['weights', weights], ['plans', plans]]) {
@@ -119,6 +119,11 @@ export async function mergeBackup({ entries, meals, scanned, targets, leaveOut, 
         if (here && !(profile.updatedAt > here.updatedAt)) return;
         settings.put({ key: 'profile', value: { ...profile, settled: here?.settled > profile.settled ? here.settled : profile.settled } }); // days that are already saved stay as they are
       };
+    }
+    // The first day with marks: the earliest of both.
+    if (marks) {
+      const req = settings.get('marks');
+      req.onsuccess = () => { if (!(req.result?.value <= marks)) settings.put({ key: 'marks', value: marks }); };
     }
     // Cheat days, each date by itself.
     if (Object.keys(cheat).length) {
